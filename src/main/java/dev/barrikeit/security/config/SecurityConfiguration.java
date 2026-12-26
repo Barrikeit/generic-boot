@@ -112,6 +112,11 @@ public class SecurityConfiguration {
                     .permitAll()
                     .requestMatchers(apiPath + "/watchdog/**")
                     .hasAuthority("WTC")
+                    // Any change to someone's account. The whole subtree, so that no spelling of the
+                    // path is left out, and without the prefix too: WebMvcConfiguration's
+                    // handlerMapping registers the controllers a second time without it
+                    .requestMatchers(HttpMethod.PUT, apiPath + "/users/id/**", "/users/id/**")
+                    .hasAuthority("ADM")
                     .requestMatchers(apiPath + "/users/**", apiPath + "/roles/**")
                     .authenticated()
                     .anyRequest()

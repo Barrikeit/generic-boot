@@ -6,20 +6,15 @@ import dev.barrikeit.core.exception.UnauthorizedException;
 import dev.barrikeit.model.domain.Module;
 import dev.barrikeit.model.domain.Role;
 import dev.barrikeit.model.domain.User;
-import dev.barrikeit.model.repository.RoleRepository;
 import dev.barrikeit.model.repository.UserRepository;
 import dev.barrikeit.core.security.data.entity.BasicUserDetails;
+import dev.barrikeit.service.UserCrudService;
 import dev.barrikeit.service.dto.UserDto;
-import dev.barrikeit.service.mapper.UserMapper;
-import dev.barrikeit.util.EmailUtil;
-import dev.barrikeit.core.util.RandomUtil;
 import dev.barrikeit.core.util.TimeUtil;
 import dev.barrikeit.util.constants.ExceptionConstants;
-import dev.barrikeit.util.enums.EmailType;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -32,22 +27,19 @@ import org.springframework.stereotype.Service;
  *
  * <p>Implements the core contract ({@code loadDetails}/{@code loadDetailsByCode}) and overrides
  * {@code authenticate} to add brute-force lockout. Also carries the application-specific account
- * lifecycle (registration with email + verification token, email verification, ban/unban).
+ * lifecycle (registration with email + verification token, email verification).
  */
 @Slf4j
 @Service
 public class BasicUserDetailsService extends dev.barrikeit.core.security.service.BasicUserDetailsService {
 
   private final UserRepository repository;
-  private final UserMapper mapper;
-  private final RoleRepository roleRepository;
+  private final UserCrudService userCrudService;
 
-  public BasicUserDetailsService(
-      UserRepository repository, UserMapper mapper, RoleRepository roleRepository) {
+  public BasicUserDetailsService(UserRepository repository, UserCrudService userCrudService) {
     super(PasswordEncoderFactories.createDelegatingPasswordEncoder());
     this.repository = repository;
-    this.mapper = mapper;
-    this.roleRepository = roleRepository;
+    this.userCrudService = userCrudService;
   }
 
   // -------------------------------------------------------------------------
@@ -76,7 +68,9 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
     } catch (NotFoundException e) {
       throw new UnauthorizedException("exception.auth.bad-credentials");
     }
-    if (!passwordEncoder.matches(rawPassword, user.getPassword())) {
+    // BCrypt would ignore what comes after byte 72 and accept it
+    if (UserCrudService.isPasswordTooLong(rawPassword)
+        || !passwordEncoder.matches(rawPassword, user.getPassword())) {
       checkAttempts(user);
       throw new UnauthorizedException("exception.auth.bad-credentials");
     }
@@ -115,66 +109,11 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
   // Application-specific account lifecycle
   // -------------------------------------------------------------------------
 
+  /** Creates a disabled user and returns their verification token, URL-encoded. */
   public String register(final UserDto dto) {
-    User user = validateUserToCreateUpdate(dto, true);
-    generateUserForCreateUpdate(dto, user);
-    user.setUsername(dto.getUsername());
-    user.setPassword(passwordEncoder.encode(dto.getPassword()));
-    mapper.updateEntity(dto, user);
-    user.getSecurity().setRegistrationDate(TimeUtil.offsetDateTimeNow());
-    user.getSecurity().setVerificationToken(RandomUtil.randomBase64(14));
-
-    user = repository.save(user);
-    UserDto registeredUserDto = mapper.toDto(user);
-    EmailUtil.sendEmail(registeredUserDto, EmailType.REGISTER_USER);
+    UserDto registeredUserDto = userCrudService.save(dto);
     return URLEncoder.encode(
         registeredUserDto.getSecurity().getVerificationToken(), StandardCharsets.UTF_8);
-  }
-
-  private User validateUserToCreateUpdate(UserDto dto, boolean isCreate) {
-    User user = validateUsername(dto, isCreate);
-    validateEmail(dto);
-    return user;
-  }
-
-  private User validateUsername(UserDto dto, boolean isCreate) {
-    User user = repository.findByUsernameEqualsIgnoreCase(dto.getUsername()).orElse(new User());
-    if (isCreate && !user.isNew()) {
-      throw new BadRequestException(
-          ExceptionConstants.ERROR_USER_NAME_ALREADY_EXISTS, dto.getUsername());
-    } else if (!isCreate && user.isNew()) {
-      throw new BadRequestException(ExceptionConstants.ERROR_NOT_FOUND, dto.getUsername());
-    }
-    return user;
-  }
-
-  private void validateEmail(UserDto dto) {
-    if (repository.findByEmailEqualsIgnoreCase(dto.getEmail()).isPresent()) {
-      throw new BadRequestException(
-          ExceptionConstants.ERROR_USER_EMAIL_ALREADY_EXISTS, dto.getEmail());
-    }
-  }
-
-  private void generateUserForCreateUpdate(UserDto dto, User user) {
-    validateRoles(dto, user);
-    // añadir otras validaciones si fuera necesario
-  }
-
-  private void validateRoles(UserDto dto, User user) {
-    if (!dto.getRoles().isEmpty()) {
-      Set<Role> roles =
-          dto.getRoles().stream()
-              .map(
-                  role ->
-                      roleRepository
-                          .findByCode(role.getCode())
-                          .orElseThrow(
-                              () ->
-                                  new NotFoundException(ExceptionConstants.ERROR_NOT_FOUND, role)))
-              .collect(Collectors.toSet());
-      user.getRoles().clear();
-      user.getRoles().addAll(roles);
-    }
   }
 
   public void verify(final String verificationToken) {
@@ -207,12 +146,6 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
   public User banUser(final User user) {
     user.getSecurity().setBanned(Boolean.TRUE);
     user.getSecurity().setBanDate(TimeUtil.offsetDateTimeNow());
-    return repository.save(user);
-  }
-
-  public User unbanUser(final User user) {
-    user.getSecurity().setBanned(Boolean.FALSE);
-    user.getSecurity().setBanDate(null);
     return repository.save(user);
   }
 

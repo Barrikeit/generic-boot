@@ -1,15 +1,16 @@
 package dev.barrikeit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.barrikeit.core.exception.BadRequestException;
 import dev.barrikeit.core.security.util.JwtConstants;
 import dev.barrikeit.model.domain.Role;
 import dev.barrikeit.model.repository.RoleRepository;
 import dev.barrikeit.service.UserCrudService;
 import dev.barrikeit.service.dto.UserDto;
-import dev.barrikeit.service.dto.UserSecurityDto;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -29,13 +30,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.security.authentication.TestingAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Runs the whole application, on H2: sessions of blocked users, searches and error texts. */
+/** Runs the whole application, on H2: registration, blocked users, searches and error texts. */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
@@ -53,7 +52,7 @@ class AccountTest {
 
   private static final HttpClient CLIENT = HttpClient.newHttpClient();
   private static final ObjectMapper JSON = new ObjectMapper();
-  private static final String PASSWORD = "Secret!123";
+  private static final String PASSWORD = "Secret#123";
 
   /** No endpoint of the application reaches a unique constraint without checking it before. */
   @TestConfiguration
@@ -78,58 +77,271 @@ class AccountTest {
   void createUsers() {
     transaction.executeWithoutResult(
         status -> {
+          jdbc.update("insert into generic.roles (id, code, name) values (901, 'ADM', 'Admin')");
+          jdbc.update("insert into generic.roles (id, code, name) values (902, 'USR', 'User')");
           createUser("keit", true, false);
           createUser("KEITH", true, false);
           createUser("banned", true, true);
           createUser("disabled", false, false);
         });
-    SecurityContextHolder.getContext()
-        .setAuthentication(new TestingAuthenticationToken("admin", null));
   }
 
   @AfterEach
   void deleteUsers() {
-    SecurityContextHolder.clearContext();
     transaction.executeWithoutResult(
         status -> {
           jdbc.update("delete from generic.user_sessions");
           jdbc.update("delete from generic.user_security");
+          jdbc.update("delete from generic.user_roles");
+          jdbc.update("delete from generic.roles where id in (901, 902)");
           jdbc.update("delete from generic.users");
         });
   }
 
   @Test
-  void disablingAUserEndsTheirSessions() throws Exception {
+  void aNewUserCanLogInOnlyOnceVerified() throws Exception {
+    HttpResponse<String> registered = register("newuser", "new@example.com", PASSWORD, "en");
+    assertThat(registered.statusCode()).as(registered.body()).isEqualTo(200);
+    String token = JSON.readTree(registered.body()).path("content").asText();
+    assertThat(
+            jdbc.queryForList(
+                "select r.code from generic.roles r"
+                    + " join generic.user_roles ur on ur.id_role = r.id"
+                    + " join generic.users u on u.id = ur.id_user where u.username = 'newuser'",
+                String.class))
+        .containsExactly("USR");
+    assertThat(tryLogin("newuser", PASSWORD, "en").statusCode()).isEqualTo(401);
+    assertThat(send("GET", "/users/newuser", null, bearer(login("keit"))).body())
+        .contains("newuser")
+        .doesNotContain("verificationToken", token);
+
+    assertThat(verify(token).statusCode()).isEqualTo(200);
+
+    login("newuser");
+    assertThat(verify(token).statusCode()).isEqualTo(404);
+  }
+
+  @Test
+  void registrationErrorsAreReadableInBothLanguages() throws Exception {
+    assertRejected("KEIT", "new@example.com", PASSWORD, "username is already", "nombre de usuario");
+    assertRejected("newuser", "Keit@Example.com", PASSWORD, "email is already", "correo");
+    assertRejected("new@user", "new@example.com", PASSWORD, "only letters", "solo puede");
+    assertRejected("n".repeat(51), "new@example.com", PASSWORD, "between 0 and 50", "entre 0 y 50");
+    assertRejected("newuser", "new@example.com", "weak", "one of @#$%^&+=,", "uno de @#$%^&+=,");
+  }
+
+  @Test
+  void registrationIgnoresFieldsThatGiveRights() throws Exception {
+    String body =
+        "{\"username\":\"newuser\",\"email\":\"new@example.com\",\"password\":\"" + PASSWORD + "\","
+            + "\"roles\":[{\"code\":\"ADM\"}],\"enabled\":true,\"security\":{\"enabled\":true},"
+            + "\"id\":\"" + id("keit") + "\"}";
+    assertThat(send("POST", "/auth/register", body, null).statusCode()).isEqualTo(200);
+    assertThat(flags("newuser")).containsEntry("ENABLED", false);
+    assertThat(id("newuser")).isNotEqualTo(id("keit"));
+    assertThat(
+            jdbc.queryForList(
+                "select r.code from generic.roles r"
+                    + " join generic.user_roles ur on ur.id_role = r.id where ur.id_user = ?",
+                String.class, id("newuser")))
+        .containsExactly("USR");
+  }
+
+  @Test
+  void simultaneousRegistrationsCreateOneUserAndNoServerError() throws Exception {
+    List<java.util.concurrent.CompletableFuture<Integer>> requests =
+        java.util.stream.IntStream.range(0, 6)
+            .mapToObj(
+                i ->
+                    java.util.concurrent.CompletableFuture.supplyAsync(
+                        () -> {
+                          try {
+                            return register("same", "same" + i + "@example.com", PASSWORD, "en")
+                                .statusCode();
+                          } catch (Exception e) {
+                            throw new IllegalStateException(e);
+                          }
+                        }))
+            .toList();
+    List<Integer> statuses =
+        requests.stream().map(java.util.concurrent.CompletableFuture::join).sorted().toList();
+    assertThat(statuses.get(0)).isEqualTo(200);
+    assertThat(statuses.subList(1, 6)).allMatch(status -> status == 400 || status == 409);
+    assertThat(
+            jdbc.queryForObject(
+                "select count(*) from generic.users where username = 'same'", Integer.class))
+        .isEqualTo(1);
+  }
+
+  /** The lookups compare with lower, like the unique indexes of V1_4, which H2 doesn't have. */
+  @Test
+  void theDuplicateCheckComparesLikeTheUniqueIndexes() throws Exception {
+    // Equal in upper case, different in lower case
+    HttpResponse<String> first = register("ız", "ız@example.com", PASSWORD, "en");
+    assertThat(first.statusCode()).as(first.body()).isEqualTo(200);
+    HttpResponse<String> second = register("iz", "iz@example.com", PASSWORD, "en");
+    assertThat(second.statusCode()).as(second.body()).isEqualTo(200);
+
+    assertRejected("IZ", "new@example.com", PASSWORD, "username is already", "nombre de usuario");
+    assertRejected("newuser", "IZ@example.com", PASSWORD, "email is already", "correo");
+    verify(JSON.readTree(second.body()).path("content").asText());
+    login("IZ");
+  }
+
+  @Test
+  void aPasswordHasAtMost72Bytes() throws Exception {
+    String longest = "Secret#1" + "ñ".repeat(32); // 40 characters, 72 bytes
+    assertRejected("newuser", "new@example.com", longest + "a", "too long", "demasiado larga");
+    UserDto dto =
+        UserDto.builder()
+            .username("newuser").email("new@example.com").password(longest + "a").roles(Set.of())
+            .build();
+    assertThatThrownBy(() -> users.save(dto)).isInstanceOf(BadRequestException.class);
+
+    HttpResponse<String> registered = register("newuser", "new@example.com", longest, "en");
+    assertThat(registered.statusCode()).as(registered.body()).isEqualTo(200);
+    verify(JSON.readTree(registered.body()).path("content").asText());
+    assertThat(tryLogin("newuser", longest, "en").statusCode()).isEqualTo(200);
+    for (String tooLong : List.of(longest + "a", "x".repeat(100))) {
+      HttpResponse<String> response = tryLogin("newuser", tooLong, "en");
+      assertThat(response.statusCode()).as(tooLong).isEqualTo(401);
+      assertThat(response.body()).contains("Incorrect username or password");
+    }
+  }
+
+  @Test
+  void disablingAUserEndsTheirSessionsUntilEnabled() throws Exception {
     JsonNode login = login("keit");
     JsonNode other = login("KEITH");
+    String admin = admin();
 
-    toggle("keit", true, false);
+    for (int i = 0; i < 2; i++) { // repeating it is not an error
+      HttpResponse<String> response = change("keit", "disable", null, admin);
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+      JsonNode security = JSON.readTree(response.body()).path("content").path("security");
+      assertThat(security.path("enabled").asBoolean(true)).isFalse();
+    }
 
     assertThat(flags("keit")).containsEntry("ENABLED", false).containsEntry("BANNED", false);
     assertThat(users(login).statusCode()).isEqualTo(401);
     assertThat(refresh(login).statusCode()).isEqualTo(401);
     assertThat(users(other).statusCode()).isEqualTo(200);
+    assertThat(tryLogin("keit", PASSWORD, "en").statusCode()).isEqualTo(401);
+
+    assertThat(change("keit", "enable", null, admin).statusCode()).isEqualTo(200);
+    login("keit");
   }
 
   @Test
-  void banningAUserEndsTheirSessions() throws Exception {
+  void banningAUserEndsTheirSessionsUntilUnbanned() throws Exception {
     JsonNode login = login("keit");
+    String admin = admin();
 
-    toggle("keit", false, true); // stays enabled
+    String reason = "r".repeat(255);
+    assertThat(change("keit", "ban", "{\"reason\":\"" + reason + "r\"}", admin).statusCode())
+        .isEqualTo(400);
+    assertThat(users(login).statusCode()).isEqualTo(200);
+    assertThat(change("keit", "ban", "{\"reason\":\"" + reason + "\"}", admin).statusCode())
+        .isEqualTo(200);
 
-    assertThat(flags("keit")).containsEntry("ENABLED", true).containsEntry("BANNED", true);
+    assertThat(flags("keit"))
+        .containsEntry("ENABLED", true) // stays enabled
+        .containsEntry("BANNED", true)
+        .containsEntry("BAN_REASON", reason)
+        .doesNotContainEntry("BAN_DATE", null);
     assertThat(users(login).statusCode()).isEqualTo(401);
     assertThat(refresh(login).statusCode()).isEqualTo(401);
+    assertThat(tryLogin("keit", PASSWORD, "en").statusCode()).isEqualTo(401);
+
+    assertThat(change("keit", "ban", null, admin).statusCode()).isEqualTo(200); // no reason
+    assertThat(change("keit", "unban", null, admin).statusCode()).isEqualTo(200);
+    assertThat(flags("keit"))
+        .containsEntry("BANNED", false)
+        .containsEntry("BAN_REASON", null)
+        .containsEntry("BAN_DATE", null);
+    login("keit");
   }
 
   @Test
   void aUserWhoIsNotBlockedKeepsTheirSessions() throws Exception {
     JsonNode login = login("keit");
+    String admin = admin();
 
-    toggle("keit", false, false);
+    assertThat(change("keit", "enable", null, admin).statusCode()).isEqualTo(200);
+    assertThat(change("keit", "unban", null, admin).statusCode()).isEqualTo(200);
 
     assertThat(users(login).statusCode()).isEqualTo(200);
     assertThat(refresh(login).statusCode()).isEqualTo(200);
+  }
+
+  @Test
+  void onlyAnAdministratorBlocksUsersAndNeverThemselves() throws Exception {
+    String user = bearer(login("KEITH"));
+    String admin = admin();
+    for (String action : List.of("disable", "enable", "ban", "unban", "disable/", "%64isable")) {
+      assertThat(change("keit", action, null, user).statusCode()).as(action).isEqualTo(403);
+      assertThat(change("keit", action, null, null).statusCode()).as(action).isEqualTo(401);
+    }
+    HttpRequest withoutPrefix =
+        HttpRequest.newBuilder(
+                URI.create("http://localhost:" + port + "/users/id/" + id("keit") + "/disable"))
+            .header("app-called-service", "generic")
+            .header("Authorization", user)
+            .PUT(HttpRequest.BodyPublishers.noBody())
+            .build();
+    assertThat(CLIENT.send(withoutPrefix, HttpResponse.BodyHandlers.ofString()).statusCode())
+        .isEqualTo(403);
+    assertThat(flags("keit")).containsEntry("ENABLED", true).containsEntry("BANNED", false);
+
+    for (String action : List.of("disable", "ban")) {
+      HttpResponse<String> own = change("admin", action, null, admin);
+      assertThat(own.statusCode()).isEqualTo(400);
+      assertThat(own.body()).contains("your own account");
+    }
+    assertThat(flags("admin")).containsEntry("ENABLED", true).containsEntry("BANNED", false);
+    assertThat(send("GET", "/users?search=", null, admin).statusCode()).isEqualTo(200);
+
+    String unknown = "/users/id/" + UUID.randomUUID();
+    for (String action : List.of("disable", "enable", "ban", "unban")) {
+      assertThat(send("PUT", unknown + "/" + action, null, admin).statusCode()).isEqualTo(404);
+    }
+  }
+
+  @Test
+  void anOldVerificationTokenDoesNotUndoAnAdministratorsDecision() throws Exception {
+    String admin = admin();
+    for (String action : List.of("disable", "ban", "enable")) {
+      String name = "new" + action;
+      String token =
+          JSON.readTree(register(name, name + "@example.com", PASSWORD, "en").body())
+              .path("content").asText();
+      assertThat(change(name, action, null, admin).statusCode()).isEqualTo(200);
+      Map<String, Object> before = flags(name);
+      assertThat(verify(token).statusCode()).as(action).isEqualTo(404);
+      assertThat(flags(name)).isEqualTo(before);
+    }
+  }
+
+  @Test
+  void anUpdateKeepsTheEmailAndTheSecurityData() throws Exception {
+    transaction.executeWithoutResult(status -> createUser("banned2", true, false));
+    JsonNode login = login("banned2");
+    transaction.executeWithoutResult(
+        status ->
+            jdbc.update(
+                "update generic.user_security set banned = true where id_user = ?", id("banned2")));
+    UserDto dto =
+        UserDto.builder()
+            .username("banned2").email("BANNED2@example.com").name("New").roles(Set.of())
+            .build();
+
+    assertThat(users.update(id("banned2"), dto).getName()).isEqualTo("New");
+
+    assertThat(flags("banned2")).containsEntry("ENABLED", true).containsEntry("BANNED", true);
+    assertThat(users(login).statusCode()).isEqualTo(200);
+    dto.setEmail("KEIT@example.com");
+    assertThatThrownBy(() -> users.update(id("banned2"), dto))
+        .isInstanceOf(BadRequestException.class);
   }
 
   @Test
@@ -143,6 +355,10 @@ class AccountTest {
     assertThat(tryLogin("keit", PASSWORD, "en").body()).contains("The account is locked");
     assertThat(flags("keit")).containsEntry("BANNED", true);
     assertThat(users(login).statusCode()).isEqualTo(200);
+
+    assertThat(change("keit", "unban", null, admin()).statusCode()).isEqualTo(200);
+    assertThat(tryLogin("keit", "wrong", "en").statusCode()).isEqualTo(401);
+    login("keit"); // the counter started again
   }
 
   @Test
@@ -216,20 +432,55 @@ class AccountTest {
 
   private Map<String, Object> flags(String username) {
     return jdbc.queryForMap(
-        "select s.enabled, s.banned from generic.user_security s"
+        "select s.enabled, s.banned, s.ban_date, s.ban_reason from generic.user_security s"
             + " join generic.users u on u.id = s.id_user where u.username = ?",
         username);
   }
 
-  /** As an administrator: {@code enabled} is the state to leave, {@code banned} the new one. */
-  private void toggle(String username, boolean enabled, boolean banned) {
-    users.toggleEnableUser(
-        UserDto.builder()
-            .username(username)
-            .email("unused@example.com") // the service rejects any email that is in use
-            .roles(Set.of())
-            .security(UserSecurityDto.builder().enabled(enabled).banned(banned).build())
-            .build());
+  private UUID id(String username) {
+    return jdbc.queryForObject(
+        "select id from generic.users where username = ?", UUID.class, username);
+  }
+
+  /** Creates an administrator and logs in. */
+  private String admin() throws Exception {
+    transaction.executeWithoutResult(
+        status -> {
+          createUser("admin", true, false);
+          jdbc.update(
+              "insert into generic.user_roles (id_user, id_role) values (?, 901)", id("admin"));
+        });
+    return bearer(login("admin"));
+  }
+
+  private HttpResponse<String> change(
+      String username, String action, String body, String authorization) throws Exception {
+    return send("PUT", "/users/id/" + id(username) + "/" + action, body, authorization,
+        "Accept-Language", "en");
+  }
+
+  private HttpResponse<String> register(
+      String username, String email, String password, String language) throws Exception {
+    String body =
+        "{\"username\":\"%s\",\"email\":\"%s\",\"password\":\"%s\"}"
+            .formatted(username, email, password);
+    return send("POST", "/auth/register", body, null, "Accept-Language", language);
+  }
+
+  private void assertRejected(
+      String username, String email, String password, String english, String spanish)
+      throws Exception {
+    for (String language : List.of("en", "es")) {
+      HttpResponse<String> response = register(username, email, password, language);
+      assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+      assertThat(response.body())
+          .contains(language.equals("en") ? english : spanish)
+          .doesNotContain("exception.", "{validation");
+    }
+  }
+
+  private HttpResponse<String> verify(String token) throws Exception {
+    return send("PUT", "/auth/verify?t=" + token, null, null);
   }
 
   private JsonNode login(String username) throws Exception {

@@ -58,6 +58,7 @@ docker run -d --name postgres_db \
 
 docker exec -it postgres_db psql -U user -d generic -c "CREATE SCHEMA IF NOT EXISTS generic;"
 docker exec -it postgres_db psql -U user -d generic -c "ALTER ROLE \"user\" SET search_path TO generic, public;"
+docker exec -it postgres_db psql -U user -d generic -c "CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA generic;"
 ```
 
 ### Database — local PostgreSQL
@@ -74,6 +75,17 @@ ALTER EXTENSION unaccent SET SCHEMA generic;
 ```
 
 Flyway migrations run automatically on startup and create all tables + seed data.
+
+Usernames and emails are unique ignoring case (`V1_4`). If a database that already has users contains some that differ
+only in case, that migration fails and the application doesn't start. This query finds them; rename or delete all but
+one of each, and start again:
+
+```sql
+SET search_path TO generic;
+SELECT lower(username) AS value, array_agg(username) AS users FROM users GROUP BY 1 HAVING count(*) > 1
+UNION ALL
+SELECT lower(email), array_agg(username) FROM users GROUP BY 1 HAVING count(*) > 1;
+```
 
 ---
 
@@ -93,34 +105,47 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
 - **Stateless JWT** — no server-side session. Access tokens (10 min default) + refresh tokens (7 days).
 - **Session tracking** — issued JTIs are stored in `user_sessions`; logout revokes both tokens. At
   `security.max-concurrent-sessions`, a new login ends the oldest session.
-- **Blocked users** — disabling or banning a user through `UserCrudService` ends their sessions at once. The lockout after
-  failed logins doesn't, or anyone could log a user out by guessing passwords.
+- **Blocked users** — an administrator (`ADM`) can disable or ban a user, which ends their sessions at once and cancels
+  their verification token. Nobody can do it to their own account. The lockout after failed logins is a ban too, lifted
+  with `unban`, but it keeps the sessions, or anyone could log a user out by guessing passwords.
 - **CSRF** — disabled for this API (Bearer tokens in `Authorization` headers are not CSRF-prone).
 - **CORS** — configured per profile via `security.cors.allowed.origins`.
-- **Header validation** — `AppHeaderValidatorFilter` checks `app-called-service` header.
+- **Header validation** — every request needs the header `app-called-service: generic`, or it gets an empty 400. Only
+  paths starting with `/public`, `/error` or `/version` don't (`AppHeaderValidatorFilter`; the value is
+  `security.app-validator-filter.app-self-name`).
 
 ### Default credentials (dev seed)
 
 | Username | Password | Role |
 |----------|----------|------|
-| `keit`   | `keit`   | ADM  |
+| `keit`   | `1234`   | ADM  |
 
 ### Auth flow
 
 ```
-POST /auth/register     → { verificationToken }
-PUT  /auth/verify?t=... → enables account
+POST /auth/register     → verification token, URL-encoded; the account is disabled and has the role USR
+PUT  /auth/verify?t=... → enables the account; a token works once
 POST /auth/login        → { token, refreshToken, expireAt, expireRefreshAt }
-POST /auth/refresh      → new token pair (pass refresh token in X-Refresh-Token header)
+POST /auth/refresh      → new token pair (pass refresh token in refresh-token header)
 POST /auth/logout       → revokes session
 POST /auth/check        → validates session
 ```
+
+`register` returns the verification token because this template sends no email. That proves nothing about the address: a
+real project must send the token by email (`EmailUtil`, called from `UserCrudService.save`) and stop returning it.
 
 ---
 
 ## Main endpoints
 
-All endpoints are prefixed with `/api/v1` (configurable via `server.servlet.api-path`).
+All endpoints are prefixed with `/api/v1` (configurable via `server.servlet.api-path`) and, except `/version` and
+`/public/**`, need the header `app-called-service: generic`:
+
+```bash
+curl -X POST http://localhost:9891/{APP_NAME}/api/v1/auth/login \
+  -H "app-called-service: generic" -H "Content-Type: application/json" \
+  -d '{"username":"keit","password":"1234"}'
+```
 
 | Endpoint                 | Auth            | Description                                          |
 |--------------------------|-----------------|------------------------------------------------------|
@@ -130,6 +155,10 @@ All endpoints are prefixed with `/api/v1` (configurable via `server.servlet.api-
 | `GET /users`             | authenticated   | Paginated user search (`?page=&size=&sort=&search=`) |
 | `GET /users/{username}`  | authenticated   | Find user by username                                |
 | `GET /users/id/{id}`     | authenticated   | Find user by UUID                                    |
+| `PUT /users/id/{id}/disable` | `ADM` authority | Disable a user and end their sessions            |
+| `PUT /users/id/{id}/enable`  | `ADM` authority | Enable a user                                    |
+| `PUT /users/id/{id}/ban`     | `ADM` authority | Ban a user and end their sessions; optional body `{"reason": "..."}`, 255 characters at most |
+| `PUT /users/id/{id}/unban`   | `ADM` authority | Lift a ban or a lockout                          |
 | `GET /roles/code/{code}` | authenticated   | Find role by code                                    |
 | `GET /watchdog/**`       | `WTC` authority | Watchdog-only endpoints                              |
 
