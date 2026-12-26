@@ -1,19 +1,19 @@
 package dev.barrikeit.security.auth;
 
-import dev.barrikeit.exception.BadRequestException;
-import dev.barrikeit.exception.NotFoundException;
-import dev.barrikeit.exception.UnauthorizedException;
+import dev.barrikeit.core.exception.BadRequestException;
+import dev.barrikeit.core.exception.NotFoundException;
+import dev.barrikeit.core.exception.UnauthorizedException;
 import dev.barrikeit.model.domain.Module;
 import dev.barrikeit.model.domain.Role;
 import dev.barrikeit.model.domain.User;
 import dev.barrikeit.model.repository.RoleRepository;
 import dev.barrikeit.model.repository.UserRepository;
-import dev.barrikeit.security.data.entity.BasicUserDetails;
+import dev.barrikeit.core.security.data.entity.BasicUserDetails;
 import dev.barrikeit.service.dto.UserDto;
 import dev.barrikeit.service.mapper.UserMapper;
 import dev.barrikeit.util.EmailUtil;
-import dev.barrikeit.util.RandomUtil;
-import dev.barrikeit.util.TimeUtil;
+import dev.barrikeit.core.util.RandomUtil;
+import dev.barrikeit.core.util.TimeUtil;
 import dev.barrikeit.util.constants.ExceptionConstants;
 import dev.barrikeit.util.enums.EmailType;
 import java.net.URLEncoder;
@@ -27,7 +27,7 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.stereotype.Service;
 
 /**
- * Application {@link dev.barrikeit.security.service.BasicUserDetailsService} — loads users from the application database and maps
+ * Application {@link dev.barrikeit.core.security.service.BasicUserDetailsService} — loads users from the application database and maps
  * them to security {@link BasicUserDetails}.
  *
  * <p>Implements the core contract ({@code loadDetails}/{@code loadDetailsByCode}) and overrides
@@ -36,7 +36,7 @@ import org.springframework.stereotype.Service;
  */
 @Slf4j
 @Service
-public class BasicUserDetailsService extends dev.barrikeit.security.service.BasicUserDetailsService {
+public class BasicUserDetailsService extends dev.barrikeit.core.security.service.BasicUserDetailsService {
 
   private final UserRepository repository;
   private final UserMapper mapper;
@@ -106,7 +106,7 @@ public class BasicUserDetailsService extends dev.barrikeit.security.service.Basi
         .findByUsernameEqualsIgnoreCase(username)
         .orElseThrow(
             () -> {
-              log.info("Usuario {} no encontrado", username);
+              log.info("Usuario no encontrado");
               return new NotFoundException(ExceptionConstants.ERROR_NOT_FOUND, username);
             });
   }

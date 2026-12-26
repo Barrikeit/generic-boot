@@ -1,6 +1,6 @@
 package dev.barrikeit.rest;
 
-import dev.barrikeit.web.filter.CorrelationIdFilter;
+import dev.barrikeit.core.web.filter.CorrelationIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.net.URI;
@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
  * Application-specific exception handling that takes precedence over the core {@link
- * dev.barrikeit.rest.ExceptionController}.
+ * dev.barrikeit.core.rest.ExceptionController}.
  *
  * <p>This advice only covers what core does not (or handles differently); every other exception
  * falls through to the core handler. Add app-specific handlers here as needed.
@@ -36,7 +36,7 @@ public class AppExceptionController {
 
   @ExceptionHandler(ErrorResponseException.class)
   public ProblemDetail handleErrorResponse(ErrorResponseException ex, HttpServletRequest req) {
-    log.debug("ErrorResponseException: {}", ex.getMessage());
+    log.debug("ErrorResponseException: {}", ex.getStatusCode());
     ProblemDetail problem = ex.getBody();
     problem.setInstance(URI.create(req.getRequestURI()));
     problem.setProperty("correlationId", MDC.get(CorrelationIdFilter.MDC_KEY));
@@ -46,7 +46,9 @@ public class AppExceptionController {
   @ExceptionHandler(ConstraintViolationException.class)
   public ProblemDetail handleConstraintViolation(
       ConstraintViolationException ex, HttpServletRequest req) {
-    log.debug("ConstraintViolationException: {}", ex.getMessage());
+    log.debug(
+        "ConstraintViolationException in: {}",
+        ex.getConstraintViolations().stream().map(v -> v.getPropertyPath().toString()).toList());
     ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
     problem.setType(URI.create("urn:error:validation"));
     problem.setTitle("Validation failed");
