@@ -1,6 +1,6 @@
 # generic-boot
 
-A generic Spring Boot 3.4.1 / Java 21 starter template with JWT auth, role-based access control, Flyway migrations,
+A generic Spring Boot 3.5.16 / Java 21 starter template with JWT auth, role-based access control, Flyway migrations,
 OpenAPI docs, and a reusable generic CRUD/filter architecture.
 
 ---
@@ -9,7 +9,7 @@ OpenAPI docs, and a reusable generic CRUD/filter architecture.
 
 | Area        | Technology                                |
 |-------------|-------------------------------------------|
-| Runtime     | Java 21, Spring Boot 3.4.1, WAR packaging |
+| Runtime     | Java 21, Spring Boot 3.5.16, WAR          |
 | API         | Spring Web MVC, SpringDoc OpenAPI 2.6.0   |
 | Security    | Spring Security, JWT (jjwt 0.13.0)        |
 | Persistence | Spring Data JPA, Flyway, PostgreSQL 17    |
@@ -31,7 +31,7 @@ OpenAPI docs, and a reusable generic CRUD/filter architecture.
 SPRING_PROFILES_ACTIVE=dev
 APP_NAME=generic-boot
 APP_VERSION=0.1.0-SNAPSHOT
-JWT_SECRET=your-local-dev-secret          # optional, defaults to keit_secret
+JWT_SECRET=...          # optional in dev; at least 32 characters
 ```
 
 Or as VM options:
@@ -41,6 +41,9 @@ Or as VM options:
 ```
 
 When no profile is set, `spring.profiles.default=dev` activates `application-dev.yaml` automatically.
+
+Outside `dev`, `JWT_SECRET` is required, with at least 32 characters: without it the application does not start. So
+always set the profile when deploying, or it runs as `dev`, whose secret is public.
 
 ### Database — Docker (quickest)
 
@@ -79,7 +82,7 @@ Flyway migrations run automatically on startup and create all tables + seed data
 | Profile | Purpose                                                                                     |
 |---------|---------------------------------------------------------------------------------------------|
 | `dev`   | Long JWT expiry (86400s), permissive CORS, verbose SQL logs off, context path `/{APP_NAME}` |
-| `prod`  | Short JWT expiry (600s/900s), strict CORS, context path `/`                                 |
+| `prod`  | Short access token (600s), `JWT_SECRET` required, context path `/`                            |
 
 Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
 
@@ -87,8 +90,11 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
 
 ## Security model
 
-- **Stateless JWT** — no server-side session. Access tokens (10 min default) + refresh tokens (15 min default).
-- **Session tracking** — issued JTIs are stored in `user_sessions`; logout revokes both tokens.
+- **Stateless JWT** — no server-side session. Access tokens (10 min default) + refresh tokens (7 days).
+- **Session tracking** — issued JTIs are stored in `user_sessions`; logout revokes both tokens. At
+  `security.max-concurrent-sessions`, a new login ends the oldest session.
+- **Blocked users** — disabling or banning a user through `UserCrudService` ends their sessions at once. The lockout after
+  failed logins doesn't, or anyone could log a user out by guessing passwords.
 - **CSRF** — disabled for this API (Bearer tokens in `Authorization` headers are not CSRF-prone).
 - **CORS** — configured per profile via `security.cors.allowed.origins`.
 - **Header validation** — `AppHeaderValidatorFilter` checks `app-called-service` header.
@@ -126,6 +132,10 @@ All endpoints are prefixed with `/api/v1` (configurable via `server.servlet.api-
 | `GET /users/id/{id}`     | authenticated   | Find user by UUID                                    |
 | `GET /roles/code/{code}` | authenticated   | Find role by code                                    |
 | `GET /watchdog/**`       | `WTC` authority | Watchdog-only endpoints                              |
+
+Searches take `field<operator>value` conditions separated by `;`. `:` means "contains" on text and `=` is an exact match,
+written `%3D` in a URL: `/users?search=banned:true;username%3Dkeit`. Breaking a unique constraint answers 409, and error
+texts follow `Accept-Language` (English or Spanish).
 
 ---
 

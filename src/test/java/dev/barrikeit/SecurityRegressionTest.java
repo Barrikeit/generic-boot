@@ -1,6 +1,5 @@
 package dev.barrikeit;
 
-import org.springframework.jdbc.core.JdbcTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.barrikeit.core.security.data.entity.BasicUserDetails;
@@ -46,7 +45,6 @@ class SecurityRegressionTest {
 
   @LocalServerPort int port;
   @Autowired JwtUtil jwtUtil;
-  @Autowired JdbcTemplate jdbc;
   @Autowired UserSessionService sessions;
 
   @Test
@@ -74,9 +72,6 @@ class SecurityRegressionTest {
     String refreshToken = "Bearer " + jwtUtil.generateRefreshToken(user, refresh);
     assertThat(send("GET", "/roles", null, "Authorization", accessToken).statusCode()).isEqualTo(200);
     assertThat(send("GET", "/roles", null, "Authorization", refreshToken).statusCode()).isEqualTo(401);
-    // H2 has no unaccent, an extension of PostgreSQL that searches use
-    jdbc.execute(
-        "CREATE ALIAS IF NOT EXISTS UNACCENT FOR \"java.util.Objects.toString(java.lang.Object)\"");
     for (String search : List.of("", "?search=username:a")) {
       assertThat(send("GET", "/users" + search, null, "Authorization", accessToken).statusCode())
           .isEqualTo(200);

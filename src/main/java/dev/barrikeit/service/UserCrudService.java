@@ -4,6 +4,7 @@ import dev.barrikeit.model.domain.Role;
 import dev.barrikeit.model.domain.User;
 import dev.barrikeit.model.repository.RoleRepository;
 import dev.barrikeit.model.repository.UserRepository;
+import dev.barrikeit.core.security.service.UserSessionService;
 import dev.barrikeit.core.service.base.GenericCrudService;
 import dev.barrikeit.service.dto.UserDto;
 import dev.barrikeit.service.mapper.UserMapper;
@@ -32,15 +33,20 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   private final UserMapper mapper;
 
   private final RoleRepository roleRepository;
+  private final UserSessionService userSessionService;
   private final PasswordEncoder passwordEncoder =
       PasswordEncoderFactories.createDelegatingPasswordEncoder();
 
   public UserCrudService(
-      UserRepository repository, UserMapper mapper, RoleRepository roleRepository) {
+      UserRepository repository,
+      UserMapper mapper,
+      RoleRepository roleRepository,
+      UserSessionService userSessionService) {
     super(repository, mapper);
     this.repository = repository;
     this.mapper = mapper;
     this.roleRepository = roleRepository;
+    this.userSessionService = userSessionService;
   }
 
   public UserDto findByUsername(final String username) {
@@ -80,6 +86,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     mapper.updateEntity(dto, user);
 
     repository.save(user);
+    endSessionsIfBlocked(user);
     UserDto modifiedUserDto = mapper.toDto(user);
     EmailUtil.sendEmail(modifiedUserDto, EmailType.UPDATED_USER);
     return modifiedUserDto;
@@ -94,11 +101,22 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     user.getSecurity().setBanReason(dto.getSecurity().getBanReason());
 
     repository.save(user);
+    endSessionsIfBlocked(user);
     UserDto modifiedUserDto = mapper.toDto(user);
     EmailUtil.sendEmail(
         modifiedUserDto,
         !dto.getSecurity().isEnabled() ? EmailType.ENABLED_USER : EmailType.DISABLED_USER);
     return modifiedUserDto;
+  }
+
+  /**
+   * Tokens already issued, and open sockets, work until their session is gone. For changes made by an
+   * administrator only: the lockout after failed logins must not log the real user out.
+   */
+  private void endSessionsIfBlocked(User user) {
+    if (!user.getSecurity().isEnabled() || user.getSecurity().isBanned()) {
+      userSessionService.revokeAll(user.getId());
+    }
   }
 
   private User validateUserToCreateUpdate(UserDto dto, boolean isCreate) {

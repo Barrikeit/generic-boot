@@ -203,6 +203,7 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
     repository.save(user);
   }
 
+  /** Used by the lockout, so it leaves the sessions open: anyone can cause it with wrong passwords. */
   public User banUser(final User user) {
     user.getSecurity().setBanned(Boolean.TRUE);
     user.getSecurity().setBanDate(TimeUtil.offsetDateTimeNow());
