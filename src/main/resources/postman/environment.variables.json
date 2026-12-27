@@ -9,24 +9,6 @@
 			"enabled": true
 		},
 		{
-			"key": "baseUrlSSL",
-			"value": "https://localhost",
-			"type": "default",
-			"enabled": true
-		},
-		{
-			"key": "baseWsUrl",
-			"value": "ws://localhost",
-			"type": "default",
-			"enabled": true
-		},
-		{
-			"key": "baseWsUrlSSL",
-			"value": "wss://localhost",
-			"type": "default",
-			"enabled": true
-		},
-		{
 			"key": "port",
 			"value": ":9891",
 			"type": "default",
@@ -45,6 +27,18 @@
 			"enabled": true
 		},
 		{
+			"key": "adminUsername",
+			"value": "keit",
+			"type": "default",
+			"enabled": true
+		},
+		{
+			"key": "adminPassword",
+			"value": "1234",
+			"type": "secret",
+			"enabled": true
+		},
+		{
 			"key": "username",
 			"value": "",
 			"type": "default",
@@ -52,7 +46,7 @@
 		},
 		{
 			"key": "password",
-			"value": "",
+			"value": "Secret#123",
 			"type": "secret",
 			"enabled": true
 		},
@@ -60,6 +54,12 @@
 			"key": "verificationToken",
 			"value": "",
 			"type": "secret",
+			"enabled": true
+		},
+		{
+			"key": "userId",
+			"value": "",
+			"type": "default",
 			"enabled": true
 		}
 	],

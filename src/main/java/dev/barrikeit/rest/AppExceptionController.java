@@ -1,15 +1,19 @@
 package dev.barrikeit.rest;
 
 import dev.barrikeit.core.web.filter.CorrelationIdFilter;
+import dev.barrikeit.util.exceptions.GenericException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.net.URI;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.context.MessageSource;
+import org.springframework.context.support.MessageSourceAccessor;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.util.StringUtils;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -34,10 +38,22 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class AppExceptionController {
 
+  private final MessageSourceAccessor messages;
+
+  public AppExceptionController(MessageSource messageSource) {
+    this.messages = new MessageSourceAccessor(messageSource);
+  }
+
   @ExceptionHandler(ErrorResponseException.class)
   public ProblemDetail handleErrorResponse(ErrorResponseException ex, HttpServletRequest req) {
     log.debug("ErrorResponseException: {}", ex.getStatusCode());
     ProblemDetail problem = ex.getBody();
+    String code = ex.getDetailMessageCode(); // in a GenericException, it can be the text itself
+    String withoutText = ex instanceof GenericException ? code : "";
+    String text = messages.getMessage(code, ex.getDetailMessageArguments(), withoutText);
+    if (StringUtils.hasText(text)) {
+      problem.setDetail(text);
+    }
     problem.setInstance(URI.create(req.getRequestURI()));
     problem.setProperty("correlationId", MDC.get(CorrelationIdFilter.MDC_KEY));
     return problem;

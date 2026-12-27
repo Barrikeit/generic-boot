@@ -7,12 +7,16 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.ErrorResponseException;
 
+/**
+ * An error with its own status. The message is a text or the key of one in i18n/errors_*.properties,
+ * which {@link dev.barrikeit.rest.AppExceptionController} answers in the language of the request.
+ */
 @Slf4j
 public class GenericException extends ErrorResponseException {
   @Serial private static final long serialVersionUID = 1L;
 
   public GenericException(HttpStatus status, String message) {
-    super(status, ProblemDetail.forStatusAndDetail(status, message), new Throwable());
+    super(status, ProblemDetail.forStatusAndDetail(status, message), new Throwable(), message, null);
   }
 
   public GenericException(

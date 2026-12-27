@@ -131,7 +131,11 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
     }
   }
 
+  /** Does nothing to an account that is already banned, to keep when and why it was. */
   public void checkAttempts(final User user) {
+    if (user.getSecurity().isBanned()) {
+      return;
+    }
     int loginAttempts = user.getSecurity().getLoginAttempts();
     if (loginAttempts < 10) {
       loginAttempts++;

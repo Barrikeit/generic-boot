@@ -22,7 +22,11 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.HeaderWriter;
+import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -83,7 +87,7 @@ public class SecurityConfiguration {
             headers ->
                 headers
                     .frameOptions(options -> options.sameOrigin())
-                    .contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'self'"))
+                    .addHeaderWriter(contentSecurityPolicy(apiPath))
                     .addHeaderWriter(
                         new StaticHeadersWriter("Referrer-Policy", "strict-origin-when-cross-origin"))
                     .addHeaderWriter(
@@ -110,12 +114,17 @@ public class SecurityConfiguration {
                         apiPath + "/version",
                         apiPath + "/auth/**")
                     .permitAll()
+                    // For probes. Only these three: the rest of the actuator needs a token
+                    .requestMatchers(
+                        "/actuator/health",
+                        "/actuator/health/liveness",
+                        "/actuator/health/readiness")
+                    .permitAll()
                     .requestMatchers(apiPath + "/watchdog/**")
                     .hasAuthority("WTC")
                     // Any change to someone's account. The whole subtree, so that no spelling of the
-                    // path is left out, and without the prefix too: WebMvcConfiguration's
-                    // handlerMapping registers the controllers a second time without it
-                    .requestMatchers(HttpMethod.PUT, apiPath + "/users/id/**", "/users/id/**")
+                    // path is left out
+                    .requestMatchers(HttpMethod.PUT, apiPath + "/users/id/**")
                     .hasAuthority("ADM")
                     .requestMatchers(apiPath + "/users/**", apiPath + "/roles/**")
                     .authenticated()
@@ -127,6 +136,18 @@ public class SecurityConfiguration {
     http.addFilterAfter(jwtFilter(), AppHeaderValidatorFilter.class);
 
     return http.build();
+  }
+
+  /** Swagger UI needs inline styles and images: allowed only in its own pages. */
+  private static HeaderWriter contentSecurityPolicy(String apiPath) {
+    RequestMatcher docs =
+        PathPatternRequestMatcher.withDefaults().matcher(apiPath + "/public/swagger-ui/**");
+    HeaderWriter strict = new ContentSecurityPolicyHeaderWriter("default-src 'self'");
+    HeaderWriter relaxed =
+        new ContentSecurityPolicyHeaderWriter(
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:");
+    return (request, response) ->
+        (docs.matches(request) ? relaxed : strict).writeHeaders(request, response);
   }
 
   @Bean
@@ -169,7 +190,9 @@ public class SecurityConfiguration {
   @Bean
   public AppHeaderValidatorFilter appHeaderValidatorFilter() {
     return new AppHeaderValidatorFilter(
-        serverProperties.getServlet().getApiPath(), securityProperties.getAppValidatorFilter());
+        serverProperties.getServlet().getApiPath(),
+        securityProperties.getAppValidatorFilter(),
+        List.of("/public", "/error", "/version", "/actuator/health"));
   }
 
   private static List<String> splitTrimmed(String csv) {

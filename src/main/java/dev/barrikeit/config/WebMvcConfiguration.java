@@ -1,6 +1,5 @@
 package dev.barrikeit.config;
 
-import dev.barrikeit.util.constants.ConfigurationConstants;
 import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
@@ -11,78 +10,68 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.support.ResourceBundleMessageSource;
 import org.springframework.format.FormatterRegistry;
 import org.springframework.format.datetime.standard.DateTimeFormatterRegistrar;
+import org.springframework.http.converter.ByteArrayHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.HandlerAdapter;
-import org.springframework.web.servlet.HandlerMapping;
+import org.springframework.web.servlet.LocaleResolver;
 import org.springframework.web.servlet.config.annotation.*;
-import org.springframework.web.servlet.i18n.LocaleChangeInterceptor;
-import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
-import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
+/**
+ * What {@code @EnableWebMvc} would import, extended instead because that annotation leaves no way to
+ * replace its {@code localeResolver}. Each overridden method calls super, which runs the other
+ * configurers, such as those of Spring Data and springdoc.
+ */
 @Slf4j
 @Configuration
-@EnableWebMvc
 @RequiredArgsConstructor
-public class WebMvcConfiguration implements WebMvcConfigurer {
+public class WebMvcConfiguration extends DelegatingWebMvcConfiguration {
 
   private final ApplicationProperties.ServerProperties serverProperties;
 
   @Override
-  public void configurePathMatch(PathMatchConfigurer configurer) {
+  protected void configurePathMatch(PathMatchConfigurer configurer) {
+    super.configurePathMatch(configurer);
     configurer.addPathPrefix(
         serverProperties.getServlet().getApiPath(),
         c -> c.isAnnotationPresent(RestController.class));
   }
 
+  /**
+   * Not all of Spring's own, which would also read and write YAML. The order matters: the JSON one
+   * accepts everything, and would send the API docs, which are bytes, as a base64 string.
+   */
   @Override
-  public void configureMessageConverters(List<HttpMessageConverter<?>> converters) {
-    converters.add(jsonConverter());
+  protected void configureMessageConverters(List<HttpMessageConverter<?>> converters) {
+    super.configureMessageConverters(converters);
+    converters.add(new ByteArrayHttpMessageConverter());
+    converters.add(new StringHttpMessageConverter());
+    converters.add(new MappingJackson2HttpMessageConverter());
   }
 
   @Bean
-  public HttpMessageConverter<Object> jsonConverter() {
-    return new MappingJackson2HttpMessageConverter();
-  }
-
-  @Bean
-  public HandlerMapping handlerMapping() {
-    return new RequestMappingHandlerMapping();
-  }
-
-  @Bean
-  public HandlerAdapter handlerAdapter() {
-    return new RequestMappingHandlerAdapter();
-  }
-
   @Override
-  public void configureDefaultServletHandling(DefaultServletHandlerConfigurer configurer) {
-    configurer.enable(ConfigurationConstants.DEFAULT_SERVLET_NAME);
+  public LocaleResolver localeResolver() {
+    return new RequestLocaleResolver();
   }
 
-  /** LocaleConfiguration */
-  @Override
-  public void addInterceptors(InterceptorRegistry registry) {
-    LocaleChangeInterceptor localeChangeInterceptor = new LocaleChangeInterceptor();
-    localeChangeInterceptor.setParamName("language");
-    registry.addInterceptor(localeChangeInterceptor);
-  }
-
+  /** Static because Spring asks for it before there is a ServletContext, which this class needs. */
   @Bean
-  public MessageSource messageSource() {
+  public static MessageSource messageSource() {
     ResourceBundleMessageSource messageSource = new ResourceBundleMessageSource();
     messageSource.addBasenames("i18n/messages", "i18n/errors");
     messageSource.setCacheSeconds(300);
     messageSource.setDefaultEncoding("UTF-8");
-    messageSource.setDefaultLocale(Locale.of("es", "ES"));
+    messageSource.setDefaultLocale(Locale.ENGLISH);
     messageSource.setUseCodeAsDefaultMessage(true);
     return messageSource;
   }
 
   /** DateTimeFormatConfiguration */
   @Override
-  public void addFormatters(FormatterRegistry registry) {
+  protected void addFormatters(FormatterRegistry registry) {
+    super.addFormatters(registry);
     DateTimeFormatterRegistrar registrar = new DateTimeFormatterRegistrar();
     registrar.setUseIsoFormat(true);
     registrar.registerFormatters(registry);

@@ -10,6 +10,8 @@ import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.MessageSource;
+import org.springframework.context.support.MessageSourceAccessor;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,16 +27,18 @@ public class UserCrudController extends GenericController<User, UUID, UserDto>
     implements UserCrudApi {
 
   private final UserCrudService service;
+  private final MessageSourceAccessor messages;
 
-  public UserCrudController(UserCrudService service) {
+  public UserCrudController(UserCrudService service, MessageSource messageSource) {
     super(service);
     this.service = service;
+    this.messages = new MessageSourceAccessor(messageSource);
   }
 
   @Override
   @GetMapping(params = {"!page", "!size", "!sort", "!search"})
   public Response<List<UserDto>> findAll() {
-    return Response.error(HttpStatus.FORBIDDEN, "Endpoint disabled");
+    return Response.error(HttpStatus.FORBIDDEN, messages.getMessage("endpoint.disabled"));
   }
 
   @Override

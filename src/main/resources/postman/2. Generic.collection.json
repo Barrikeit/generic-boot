@@ -2,137 +2,30 @@
 	"info": {
 		"_postman_id": "b0f07dea-26ff-4e77-8688-9d09909dbb1e",
 		"name": "2. Generic",
+		"description": "Users, roles, API docs and health, as the administrator. Run \"1. Environment SetUp\" before: the user changed here is the one it registers.",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
 		"_exporter_id": "23593847"
 	},
 	"item": [
 		{
-			"name": "Get Users",
-			"request": {
-				"auth": {
-					"type": "bearer",
-					"bearer": [
-						{
-							"key": "token",
-							"value": "{{authToken}}",
-							"type": "string"
-						}
-					]
-				},
-				"method": "GET",
-				"header": [
-					{
-						"key": "app-called-service",
-						"value": "generic",
-						"type": "text"
+			"name": "Login Administrator",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"const tokens = pm.response.json().content;",
+							"pm.globals.set(\"authToken\", tokens.token);",
+							"pm.globals.set(\"refreshToken\", tokens.refreshToken);"
+						],
+						"type": "text/javascript",
+						"packages": {}
 					}
-				],
-				"url": {
-					"raw": "{{appHttpUrl}}/users",
-					"host": [
-						"{{appHttpUrl}}"
-					],
-					"path": [
-						"users"
-					]
 				}
-			},
-			"response": []
-		},
-		{
-			"name": "Get User By Id",
+			],
 			"request": {
-				"auth": {
-					"type": "bearer",
-					"bearer": [
-						{
-							"key": "token",
-							"value": "{{authToken}}",
-							"type": "string"
-						}
-					]
-				},
-				"method": "GET",
-				"header": [
-					{
-						"key": "app-called-service",
-						"value": "generic",
-						"type": "text"
-					}
-				],
-				"url": {
-					"raw": "{{appHttpUrl}}/users/id/:id",
-					"host": [
-						"{{appHttpUrl}}"
-					],
-					"path": [
-						"users",
-						"id",
-						":id"
-					],
-					"variable": [
-						{
-							"key": "id",
-							"value": "5cc35df7-18b6-462a-8140-22b0db76c553"
-						}
-					]
-				}
-			},
-			"response": []
-		},
-		{
-			"name": "Get User By Username",
-			"request": {
-				"auth": {
-					"type": "bearer",
-					"bearer": [
-						{
-							"key": "token",
-							"value": "{{authToken}}",
-							"type": "string"
-						}
-					]
-				},
-				"method": "GET",
-				"header": [
-					{
-						"key": "app-called-service",
-						"value": "generic",
-						"type": "text"
-					}
-				],
-				"url": {
-					"raw": "{{appHttpUrl}}/users/:username",
-					"host": [
-						"{{appHttpUrl}}"
-					],
-					"path": [
-						"users",
-						":username"
-					],
-					"variable": [
-						{
-							"key": "username",
-							"value": "keit"
-						}
-					]
-				}
-			},
-			"response": []
-		},
-		{
-			"name": "Save User",
-			"request": {
-				"auth": {
-					"type": "bearer",
-					"bearer": [
-						{
-							"key": "token",
-							"value": "{{authToken}}",
-							"type": "string"
-						}
-					]
-				},
 				"method": "POST",
 				"header": [
 					{
@@ -143,7 +36,7 @@
 				],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n}",
+					"raw": "{\n    \"username\": \"{{adminUsername}}\",\n    \"password\": \"{{adminPassword}}\"\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -151,19 +44,365 @@
 					}
 				},
 				"url": {
-					"raw": "{{appHttpUrl}}/users",
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/login",
 					"host": [
-						"{{appHttpUrl}}"
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
 					],
 					"path": [
-						"users"
+						"auth",
+						"login"
 					]
 				}
 			},
 			"response": []
 		},
 		{
-			"name": "Update User",
+			"name": "Get Users",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers FORBIDDEN\", () => pm.expect(pm.response.json().status).to.eql(\"FORBIDDEN\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users"
+					]
+				},
+				"description": "Disabled in this API: use Search Users."
+			},
+			"response": []
+		},
+		{
+			"name": "Search Users",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users?search=enabled:true;banned:false&sort=username,asc&page=0&size=20",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users"
+					],
+					"query": [
+						{
+							"key": "search",
+							"value": "enabled:true;banned:false"
+						},
+						{
+							"key": "sort",
+							"value": "username,asc"
+						},
+						{
+							"key": "page",
+							"value": "0"
+						},
+						{
+							"key": "size",
+							"value": "20"
+						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Get User By Username",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.environment.set(\"userId\", pm.response.json().content.id);"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/:username",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						":username"
+					],
+					"variable": [
+						{
+							"key": "username",
+							"value": "{{username}}"
+						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Get User By Id",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/id/:id",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						"id",
+						":id"
+					],
+					"variable": [
+						{
+							"key": "id",
+							"value": "{{userId}}"
+						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Disable User",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.test(\"enabled is false\", () => pm.expect(pm.response.json().content.security.enabled).to.eql(false));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "PUT",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/id/:id/disable",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						"id",
+						":id",
+						"disable"
+					],
+					"variable": [
+						{
+							"key": "id",
+							"value": "{{userId}}"
+						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Enable User",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.test(\"enabled is true\", () => pm.expect(pm.response.json().content.security.enabled).to.eql(true));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "PUT",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/id/:id/enable",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						"id",
+						":id",
+						"enable"
+					],
+					"variable": [
+						{
+							"key": "id",
+							"value": "{{userId}}"
+						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Ban User",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.test(\"banned is true\", () => pm.expect(pm.response.json().content.security.banned).to.eql(true));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
 			"request": {
 				"auth": {
 					"type": "bearer",
@@ -185,7 +424,7 @@
 				],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n}",
+					"raw": "{\n    \"reason\": \"Postman\"\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -193,20 +432,20 @@
 					}
 				},
 				"url": {
-					"raw": "{{appHttpUrl}}/users/id/:id/update",
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/id/:id/ban",
 					"host": [
-						"{{appHttpUrl}}"
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
 					],
 					"path": [
 						"users",
 						"id",
 						":id",
-						"update"
+						"ban"
 					],
 					"variable": [
 						{
 							"key": "id",
-							"value": "1"
+							"value": "{{userId}}"
 						}
 					]
 				}
@@ -214,7 +453,21 @@
 			"response": []
 		},
 		{
-			"name": "Delete User",
+			"name": "Unban User",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.test(\"banned is false\", () => pm.expect(pm.response.json().content.security.banned).to.eql(false));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
 			"request": {
 				"auth": {
 					"type": "bearer",
@@ -226,7 +479,7 @@
 						}
 					]
 				},
-				"method": "DELETE",
+				"method": "PUT",
 				"header": [
 					{
 						"key": "app-called-service",
@@ -235,19 +488,20 @@
 					}
 				],
 				"url": {
-					"raw": "{{appHttpUrl}}/users/id/:id",
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/id/:id/unban",
 					"host": [
-						"{{appHttpUrl}}"
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
 					],
 					"path": [
 						"users",
 						"id",
-						":id"
+						":id",
+						"unban"
 					],
 					"variable": [
 						{
 							"key": "id",
-							"value": "5cc35df7-18b6-462a-8140-22b0db76c553"
+							"value": "{{userId}}"
 						}
 					]
 				}
@@ -256,6 +510,19 @@
 		},
 		{
 			"name": "Get Roles",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers FORBIDDEN\", () => pm.expect(pm.response.json().status).to.eql(\"FORBIDDEN\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
 			"request": {
 				"auth": {
 					"type": "bearer",
@@ -276,19 +543,88 @@
 					}
 				],
 				"url": {
-					"raw": "{{appHttpUrl}}/roles",
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/roles",
 					"host": [
-						"{{appHttpUrl}}"
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
 					],
 					"path": [
 						"roles"
 					]
+				},
+				"description": "Disabled in this API."
+			},
+			"response": []
+		},
+		{
+			"name": "Get Role By Id",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers FORBIDDEN\", () => pm.expect(pm.response.json().status).to.eql(\"FORBIDDEN\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
 				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/roles/id/:id",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"roles",
+						"id",
+						":id"
+					],
+					"variable": [
+						{
+							"key": "id",
+							"value": "1"
+						}
+					]
+				},
+				"description": "Disabled in this API."
 			},
 			"response": []
 		},
 		{
 			"name": "Get Role By Code",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
 			"request": {
 				"auth": {
 					"type": "bearer",
@@ -309,9 +645,9 @@
 					}
 				],
 				"url": {
-					"raw": "{{appHttpUrl}}/roles/code/:code",
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/roles/code/:code",
 					"host": [
-						"{{appHttpUrl}}"
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
 					],
 					"path": [
 						"roles",
@@ -321,8 +657,180 @@
 					"variable": [
 						{
 							"key": "code",
-							"value": "AD"
+							"value": "ADM"
 						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "API Docs",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Is an OpenAPI document\", () => pm.expect(pm.response.json()).to.have.property(\"openapi\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/public/api-docs",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"public",
+						"api-docs"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Health",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers UP\", () => pm.expect(pm.response.json().status).to.eql(\"UP\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}/actuator/health",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}"
+					],
+					"path": [
+						"actuator",
+						"health"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Liveness",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers UP\", () => pm.expect(pm.response.json().status).to.eql(\"UP\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}/actuator/health/liveness",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}"
+					],
+					"path": [
+						"actuator",
+						"health",
+						"liveness"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Readiness",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers UP\", () => pm.expect(pm.response.json().status).to.eql(\"UP\"));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}/actuator/health/readiness",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}"
+					],
+					"path": [
+						"actuator",
+						"health",
+						"readiness"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Info",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}/actuator/info",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}"
+					],
+					"path": [
+						"actuator",
+						"info"
 					]
 				}
 			},

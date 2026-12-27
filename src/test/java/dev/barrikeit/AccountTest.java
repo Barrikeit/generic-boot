@@ -290,7 +290,7 @@ class AccountTest {
             .PUT(HttpRequest.BodyPublishers.noBody())
             .build();
     assertThat(CLIENT.send(withoutPrefix, HttpResponse.BodyHandlers.ofString()).statusCode())
-        .isEqualTo(403);
+        .isEqualTo(404); // the controllers only exist under /api/v1
     assertThat(flags("keit")).containsEntry("ENABLED", true).containsEntry("BANNED", false);
 
     for (String action : List.of("disable", "ban")) {

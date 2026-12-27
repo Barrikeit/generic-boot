@@ -2,34 +2,20 @@
 	"info": {
 		"_postman_id": "e285b0fd-b71b-429a-9895-81aaa290e929",
 		"name": "1. Environment SetUp",
+		"description": "The version and the accounts. Run it in order: it registers a new user, verifies it, and opens, refreshes and ends its session.",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
 		"_exporter_id": "23593847"
 	},
 	"item": [
 		{
-			"name": "SetUp",
+			"name": "Version",
 			"event": [
 				{
 					"listen": "test",
 					"script": {
 						"exec": [
-							"var responseData = JSON.parse(pm.response.text()).content;\r",
-							"pm.globals.set(\"authToken\", responseData.token);\r",
-							"pm.globals.set(\"refreshToken\", responseData.refreshToken);"
-						],
-						"type": "text/javascript",
-						"packages": {}
-					}
-				},
-				{
-					"listen": "prerequest",
-					"script": {
-						"exec": [
-							"pm.globals.set(\"appHttpUrl\", pm.environment.get(\"baseUrl\") + pm.environment.get(\"port\") + pm.environment.get(\"apiPath\"));\r",
-							"\r",
-							"var requestBody = JSON.parse(pm.request.body);\r",
-							"pm.environment.set(\"username\", requestBody.username);\r",
-							"pm.environment.set(\"password\", requestBody.password);"
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));"
 						],
 						"type": "text/javascript",
 						"packages": {}
@@ -37,31 +23,15 @@
 				}
 			],
 			"request": {
-				"method": "POST",
-				"header": [
-					{
-						"key": "app-called-service",
-						"value": "generic",
-						"type": "text"
-					}
-				],
-				"body": {
-					"mode": "raw",
-					"raw": "{\r\n    \"username\": \"keit\",\r\n    \"password\": \"1234\"\r\n}",
-					"options": {
-						"raw": {
-							"language": "json"
-						}
-					}
-				},
+				"method": "GET",
+				"header": [],
 				"url": {
-					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/login",
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/version",
 					"host": [
 						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
 					],
 					"path": [
-						"auth",
-						"login"
+						"version"
 					]
 				}
 			},
@@ -74,8 +44,9 @@
 					"listen": "test",
 					"script": {
 						"exec": [
-							"var responseData = JSON.parse(pm.response.text()).content;\r",
-							"pm.environment.set(\"verificationToken\", responseData);"
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.environment.set(\"verificationToken\", pm.response.json().content); // already URL-encoded"
 						],
 						"type": "text/javascript",
 						"packages": {}
@@ -85,7 +56,7 @@
 					"listen": "prerequest",
 					"script": {
 						"exec": [
-							""
+							"pm.environment.set(\"username\", \"user\" + Date.now()); // a new one each time"
 						],
 						"type": "text/javascript",
 						"packages": {}
@@ -103,7 +74,7 @@
 				],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n    \"username\": \"prueba\",\r\n    \"email\": \"prueba@prueba.com\",\r\n    \"password\": \"1234\"\r\n}",
+					"raw": "{\n    \"username\": \"{{username}}\",\n    \"email\": \"{{username}}@example.com\",\n    \"password\": \"{{password}}\"\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -130,17 +101,9 @@
 					"listen": "test",
 					"script": {
 						"exec": [
-							"pm.environment.set(\"verificationToken\", null);"
-						],
-						"type": "text/javascript",
-						"packages": {}
-					}
-				},
-				{
-					"listen": "prerequest",
-					"script": {
-						"exec": [
-							""
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.environment.set(\"verificationToken\", \"\");"
 						],
 						"type": "text/javascript",
 						"packages": {}
@@ -156,15 +119,6 @@
 						"type": "text"
 					}
 				],
-				"body": {
-					"mode": "raw",
-					"raw": "",
-					"options": {
-						"raw": {
-							"language": "json"
-						}
-					}
-				},
 				"url": {
 					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/verify?t={{verificationToken}}",
 					"host": [
@@ -191,21 +145,11 @@
 					"listen": "test",
 					"script": {
 						"exec": [
-							"var responseData = JSON.parse(pm.response.text()).content;\r",
-							"pm.globals.set(\"authToken\", responseData.token);\r",
-							"pm.globals.set(\"refreshToken\", responseData.refreshToken);"
-						],
-						"type": "text/javascript",
-						"packages": {}
-					}
-				},
-				{
-					"listen": "prerequest",
-					"script": {
-						"exec": [
-							"var requestBody = JSON.parse(pm.request.body);\r",
-							"pm.environment.set(\"username\", requestBody.username);\r",
-							"pm.environment.set(\"password\", requestBody.password);"
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"const tokens = pm.response.json().content;",
+							"pm.globals.set(\"authToken\", tokens.token);",
+							"pm.globals.set(\"refreshToken\", tokens.refreshToken);"
 						],
 						"type": "text/javascript",
 						"packages": {}
@@ -223,7 +167,7 @@
 				],
 				"body": {
 					"mode": "raw",
-					"raw": "{\r\n    \"username\": \"prueba\",\r\n    \"password\": \"1234\"\r\n}",
+					"raw": "{\n    \"username\": \"{{username}}\",\n    \"password\": \"{{password}}\"\n}",
 					"options": {
 						"raw": {
 							"language": "json"
@@ -244,14 +188,14 @@
 			"response": []
 		},
 		{
-			"name": "Logout",
+			"name": "Check",
 			"event": [
 				{
 					"listen": "test",
 					"script": {
 						"exec": [
-							"pm.globals.set(\"authToken\", null);\r",
-							"pm.globals.set(\"refreshToken\", null);"
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));"
 						],
 						"type": "text/javascript",
 						"packages": {}
@@ -277,15 +221,110 @@
 						"type": "text"
 					}
 				],
-				"body": {
-					"mode": "raw",
-					"raw": "",
-					"options": {
-						"raw": {
-							"language": "json"
-						}
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/check",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"auth",
+						"check"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Refresh",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"const tokens = pm.response.json().content;",
+							"pm.globals.set(\"authToken\", tokens.token);",
+							"pm.globals.set(\"refreshToken\", tokens.refreshToken);"
+						],
+						"type": "text/javascript",
+						"packages": {}
 					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
 				},
+				"method": "POST",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					},
+					{
+						"key": "refresh-token",
+						"value": "{{refreshToken}}",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/refresh",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"auth",
+						"refresh"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Logout",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.globals.set(\"authToken\", \"\");",
+							"pm.globals.set(\"refreshToken\", \"\");"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "POST",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
 				"url": {
 					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/logout",
 					"host": [
@@ -294,63 +333,6 @@
 					"path": [
 						"auth",
 						"logout"
-					]
-				}
-			},
-			"response": []
-		},
-		{
-			"name": "Version",
-			"event": [
-				{
-					"listen": "test",
-					"script": {
-						"exec": [
-							""
-						],
-						"type": "text/javascript",
-						"packages": {}
-					}
-				},
-				{
-					"listen": "prerequest",
-					"script": {
-						"exec": [
-							""
-						],
-						"type": "text/javascript",
-						"packages": {}
-					}
-				}
-			],
-			"protocolProfileBehavior": {
-				"disableBodyPruning": true
-			},
-			"request": {
-				"method": "GET",
-				"header": [
-					{
-						"key": "app-called-service",
-						"value": "generic",
-						"type": "text"
-					}
-				],
-				"body": {
-					"mode": "raw",
-					"raw": "",
-					"options": {
-						"raw": {
-							"language": "json"
-						}
-					}
-				},
-				"url": {
-					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/version",
-					"host": [
-						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
-					],
-					"path": [
-						"version"
 					]
 				}
 			},

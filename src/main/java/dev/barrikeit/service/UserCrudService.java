@@ -51,6 +51,13 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     this.userSessionService = userSessionService;
   }
 
+  /** Like core's, whose error has a text in English only. */
+  @Override
+  @Transactional(readOnly = true)
+  public UserDto find(UUID id) {
+    return mapper.toDto(findUser(id));
+  }
+
   public UserDto findByUsername(final String username) {
     User user = findEntityByUsername(username);
     return mapper.toDto(user);

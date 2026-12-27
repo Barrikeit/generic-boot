@@ -59,6 +59,19 @@ class ProfilesTest {
   }
 
   @Test
+  void noProfileLogsTheQueries() {
+    for (String profile : new String[] {"dev", "prod", "staging"}) {
+      try (ConfigurableApplicationContext context =
+          settings("--spring.profiles.active=" + profile, "--JWT_SECRET=from-outside")) {
+        assertThat(
+                context.getEnvironment().getProperty("spring.jpa.properties.hibernate.show_sql"))
+            .as(profile)
+            .isEqualTo("false");
+      }
+    }
+  }
+
+  @Test
   void outsideDevItDoesNotStartWithoutASecret() {
     for (String profile : new String[] {"prod", "staging"}) {
       SpringApplicationBuilder application = new SpringApplicationBuilder(Main.class).profiles(profile);
