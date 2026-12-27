@@ -172,6 +172,25 @@ class WebTest {
     assertThat(send("POST", API + "/auth/logout", null).statusCode()).isEqualTo(401);
   }
 
+  @Test
+  void unusualSearchesAnswer400AndAPagePastTheEnd200() throws Exception {
+    String token = login("user0");
+    for (String[] search :
+        new String[][] {
+          {"search=unpaged:zz", "unpaged is not a valid search", "unpaged no es un filtro"},
+          {"page=2147483647&size=2000", "page number is too high", "demasiado alto"},
+          {"sort=%25s%25d", "%s%d is not a valid sort", "%s%d no es un criterio"},
+          {"search=username:a%00b", "username is not a valid search", "username no es un filtro"}
+        }) {
+      String path = "/users?" + search[0];
+      assertThat(send("GET", API + path, null, "Authorization", token).statusCode())
+          .as(path)
+          .isEqualTo(400);
+      assertText("GET", path, token, search[1], search[2]);
+    }
+    assertThat(users("?page=1000", token)).isEmpty();
+  }
+
   private void assertText(String method, String path, String token, String english, String spanish)
       throws Exception {
     String query = API + path + (path.contains("?") ? "&" : "?") + "language=";
