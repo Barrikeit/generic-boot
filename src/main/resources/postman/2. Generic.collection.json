@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "b0f07dea-26ff-4e77-8688-9d09909dbb1e",
 		"name": "2. Generic",
-		"description": "Users, roles, API docs and health, as the administrator. Run \"1. Environment SetUp\" before: the user changed here is the one it registers.",
+		"description": "Users, roles, API docs and health, as the administrator, and the password of a user. Run \"1. Environment SetUp\" before: the user changed here is the one it registers.",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
 		"_exporter_id": "23593847"
 	},
@@ -504,6 +504,347 @@
 							"value": "{{userId}}"
 						}
 					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Get Reset Code",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.environment.set(\"resetCode\", pm.response.json().content);"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{authToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "PUT",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/id/:id/reset-password",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						"id",
+						":id",
+						"reset-password"
+					],
+					"variable": [
+						{
+							"key": "id",
+							"value": "{{userId}}"
+						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Reset Password",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.environment.set(\"resetCode\", \"\"); // it works once"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				},
+				{
+					"listen": "prerequest",
+					"script": {
+						"exec": [
+							"setTimeout(() => {}, 13000); // the rate limit allows one more every 12 seconds"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"method": "PUT",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"code\": \"{{resetCode}}\",\n    \"newPassword\": \"{{newPassword}}\"\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/password/reset",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"auth",
+						"password",
+						"reset"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Login User",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.environment.set(\"userToken\", pm.response.json().content.token); // the administrator stays logged in"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				},
+				{
+					"listen": "prerequest",
+					"script": {
+						"exec": [
+							"setTimeout(() => {}, 13000); // the rate limit allows one more every 12 seconds"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"username\": \"{{username}}\",\n    \"password\": \"{{newPassword}}\"\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/auth/login",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"auth",
+						"login"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Get My User",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.test(\"Is the logged-in user\", () => pm.expect(pm.response.json().content.username).to.eql(pm.environment.get(\"username\")));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{userToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/me",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						"me"
+					]
+				},
+				"description": "The account of the logged-in user, for any role."
+			},
+			"response": []
+		},
+		{
+			"name": "Get Another User",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 403\", () => pm.response.to.have.status(403));"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{userToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "GET",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/:username",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						":username"
+					],
+					"variable": [
+						{
+							"key": "username",
+							"value": "{{adminUsername}}"
+						}
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "Change Password",
+			"event": [
+				{
+					"listen": "test",
+					"script": {
+						"exec": [
+							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
+							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
+							"pm.environment.set(\"userToken\", \"\"); // it ends all the sessions of the user"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				},
+				{
+					"listen": "prerequest",
+					"script": {
+						"exec": [
+							"setTimeout(() => {}, 13000); // the rate limit allows one more every 12 seconds"
+						],
+						"type": "text/javascript",
+						"packages": {}
+					}
+				}
+			],
+			"request": {
+				"auth": {
+					"type": "bearer",
+					"bearer": [
+						{
+							"key": "token",
+							"value": "{{userToken}}",
+							"type": "string"
+						}
+					]
+				},
+				"method": "PUT",
+				"header": [
+					{
+						"key": "app-called-service",
+						"value": "generic",
+						"type": "text"
+					}
+				],
+				"url": {
+					"raw": "{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}/users/me/password",
+					"host": [
+						"{{baseUrl}}{{port}}{{contextPath}}{{apiPath}}"
+					],
+					"path": [
+						"users",
+						"me",
+						"password"
+					]
+				},
+				"description": "Changes the password of the logged-in user: it needs the current one and ends all their sessions.",
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"currentPassword\": \"{{newPassword}}\",\n    \"newPassword\": \"{{password}}\"\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
 				}
 			},
 			"response": []

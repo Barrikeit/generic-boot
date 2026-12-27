@@ -6,6 +6,8 @@ import dev.barrikeit.core.security.rest.dto.JwtDto;
 import dev.barrikeit.core.security.rest.dto.LoginDto;
 import dev.barrikeit.core.security.rest.dto.RegisterDto;
 import dev.barrikeit.core.security.util.JwtConstants;
+import dev.barrikeit.service.UserCrudService;
+import dev.barrikeit.service.dto.ResetPasswordDto;
 import dev.barrikeit.util.constants.ExceptionConstants;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -23,10 +25,13 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController implements AuthApi {
 
   private final AuthService authService;
+  private final UserCrudService userCrudService;
   private final MessageSourceAccessor messages;
 
-  public AuthController(AuthService authService, MessageSource messageSource) {
+  public AuthController(
+      AuthService authService, UserCrudService userCrudService, MessageSource messageSource) {
     this.authService = authService;
+    this.userCrudService = userCrudService;
     this.messages = new MessageSourceAccessor(messageSource);
   }
 
@@ -41,6 +46,13 @@ public class AuthController implements AuthApi {
   public Response<Void> verify(@RequestParam("t") String token) {
     authService.verify(token);
     return Response.noContent(messages.getMessage("auth.verified"));
+  }
+
+  @PutMapping("/password/reset")
+  @Override
+  public Response<Void> resetPassword(@RequestBody @Valid ResetPasswordDto dto) {
+    userCrudService.resetPassword(dto.getCode(), dto.getNewPassword());
+    return Response.noContent(messages.getMessage("auth.password-changed"));
   }
 
   @PostMapping("/login")

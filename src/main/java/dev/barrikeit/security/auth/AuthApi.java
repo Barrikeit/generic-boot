@@ -5,6 +5,7 @@ import dev.barrikeit.core.security.rest.dto.JwtDto;
 import dev.barrikeit.core.security.rest.dto.LoginDto;
 import dev.barrikeit.core.security.rest.dto.RegisterDto;
 import dev.barrikeit.core.security.util.JwtConstants;
+import dev.barrikeit.service.dto.ResetPasswordDto;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,6 +35,21 @@ public interface AuthApi {
   })
   @PutMapping("/verify")
   Response<Void> verify(@RequestParam("t") String token);
+
+  @Operation(
+      summary = "Set a new password with a code",
+      description =
+          "The code is the one that an administrator gets with PUT /users/id/{id}/reset-password. It"
+              + " works once and for a limited time; case, spaces and hyphens are ignored. Ends all"
+              + " the sessions of the user. It never enables or unbans the account.")
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Password changed"),
+      @ApiResponse(responseCode = "400", description = "The new password is not valid"),
+      @ApiResponse(responseCode = "404", description = "Wrong, used or expired code"),
+      @ApiResponse(responseCode = "429", description = "Too many attempts")
+  })
+  @PutMapping("/password/reset")
+  Response<Void> resetPassword(@RequestBody @Valid ResetPasswordDto resetPasswordDto);
 
   @Operation(summary = "Login and obtain JWT tokens")
   @ApiResponses({

@@ -65,6 +65,20 @@ public class UserSecurity extends GenericMappedEntity<UUID, User> {
   @Column(name = EntityConstants.BAN_REASON)
   private String banReason;
 
+  /** The SHA-256 of the code to set a new password, in hexadecimal: the code itself is not kept. */
+  @Column(name = EntityConstants.RESET_CODE, length = 64, unique = true)
+  private String resetCode;
+
+  @Column(
+      name = EntityConstants.RESET_CODE_EXPIRES_AT,
+      columnDefinition = EntityConstants.DATE_COLUMN_DEFINITION)
+  private OffsetDateTime resetCodeExpiresAt;
+
+  public void cancelResetCode() {
+    resetCode = null;
+    resetCodeExpiresAt = null;
+  }
+
   @Override
   public String toString() {
     return "UserSecurity{" + "id=" + id + '}';

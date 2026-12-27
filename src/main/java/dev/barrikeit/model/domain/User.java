@@ -21,6 +21,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
+import org.hibernate.annotations.DynamicUpdate;
 
 @SuperBuilder(toBuilder = true)
 @AllArgsConstructor
@@ -28,6 +29,7 @@ import lombok.experimental.SuperBuilder;
 @Getter
 @Setter
 @Entity
+@DynamicUpdate // or saving other data would write back an old password over a new one
 @Table(name = EntityConstants.USERS)
 public class User extends GenericEntity<UUID> {
 

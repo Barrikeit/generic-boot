@@ -1,5 +1,6 @@
 package dev.barrikeit.config;
 
+import java.time.Duration;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -60,6 +61,14 @@ public class ApplicationProperties {
         private boolean forceResponse;
       }
     }
+  }
+
+  @Getter
+  @Setter
+  @ConfigurationProperties(prefix = "accounts", ignoreUnknownFields = false)
+  public static class AccountProperties {
+    /** How long the code to set a new password works. */
+    private Duration resetCodeValidity = Duration.ofHours(24);
   }
 
   @Getter

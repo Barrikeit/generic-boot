@@ -51,6 +51,12 @@
 			"enabled": true
 		},
 		{
+			"key": "newPassword",
+			"value": "Secret#456",
+			"type": "secret",
+			"enabled": true
+		},
+		{
 			"key": "verificationToken",
 			"value": "",
 			"type": "secret",
@@ -60,6 +66,18 @@
 			"key": "userId",
 			"value": "",
 			"type": "default",
+			"enabled": true
+		},
+		{
+			"key": "resetCode",
+			"value": "",
+			"type": "secret",
+			"enabled": true
+		},
+		{
+			"key": "userToken",
+			"value": "",
+			"type": "secret",
 			"enabled": true
 		}
 	],

@@ -47,6 +47,8 @@ public class EntityConstants {
   public static final String BANNED = "banned";
   public static final String BAN_DATE = "ban_date";
   public static final String BAN_REASON = "ban_reason";
+  public static final String RESET_CODE = "reset_code";
+  public static final String RESET_CODE_EXPIRES_AT = "reset_code_expires_at";
   public static final String JTI = "jti";
   public static final String JTI_PAIR = "jti_pair";
   public static final String ISSUED_AT = "issued_at";

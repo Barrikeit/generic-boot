@@ -28,6 +28,9 @@ spring:
       - application-security.yaml
       - optional:application-${spring.profiles.active}.yaml
 
+accounts:
+  reset-code-validity: 24h # how long the code to set a new password works
+
 logging:
   file:
     path: dist/logs

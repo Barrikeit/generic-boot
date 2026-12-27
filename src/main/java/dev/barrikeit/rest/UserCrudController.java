@@ -5,6 +5,7 @@ import dev.barrikeit.core.rest.base.GenericController;
 import dev.barrikeit.core.rest.Response;
 import dev.barrikeit.service.UserCrudService;
 import dev.barrikeit.service.dto.BanDto;
+import dev.barrikeit.service.dto.ChangePasswordDto;
 import dev.barrikeit.service.dto.UserDto;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -13,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSource;
 import org.springframework.context.support.MessageSourceAccessor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -39,6 +41,20 @@ public class UserCrudController extends GenericController<User, UUID, UserDto>
   @GetMapping(params = {"!page", "!size", "!sort", "!search"})
   public Response<List<UserDto>> findAll() {
     return Response.error(HttpStatus.FORBIDDEN, messages.getMessage("endpoint.disabled"));
+  }
+
+  @Override
+  @GetMapping("/me")
+  public Response<UserDto> findOwn(@AuthenticationPrincipal UUID id) {
+    return Response.ok(service.find(id));
+  }
+
+  @Override
+  @PutMapping("/me/password")
+  public Response<Void> changePassword(
+      @AuthenticationPrincipal UUID id, @RequestBody @Valid ChangePasswordDto passwords) {
+    service.changePassword(id, passwords.getCurrentPassword(), passwords.getNewPassword());
+    return Response.noContent(messages.getMessage("auth.password-changed"));
   }
 
   @Override
@@ -76,5 +92,11 @@ public class UserCrudController extends GenericController<User, UUID, UserDto>
   @PutMapping("/id/{id}/unban")
   public Response<UserDto> unban(@PathVariable("id") UUID id) {
     return Response.ok(service.unban(id));
+  }
+
+  @Override
+  @PutMapping("/id/{id}/reset-password")
+  public Response<String> createResetCode(@PathVariable("id") UUID id) {
+    return Response.ok(service.createResetCode(id));
   }
 }

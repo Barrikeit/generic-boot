@@ -83,6 +83,8 @@ class AccountTest {
           createUser("KEITH", true, false);
           createUser("banned", true, true);
           createUser("disabled", false, false);
+          jdbc.update( // only an administrator can search
+              "insert into generic.user_roles (id_user, id_role) values (?, 901)", id("keit"));
         });
   }
 
@@ -496,7 +498,7 @@ class AccountTest {
   }
 
   private HttpResponse<String> users(JsonNode login) throws Exception {
-    return send("GET", "/users?search=", null, bearer(login));
+    return send("GET", "/users/me", null, bearer(login));
   }
 
   private HttpResponse<String> refresh(JsonNode login) throws Exception {

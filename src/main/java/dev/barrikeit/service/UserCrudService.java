@@ -1,15 +1,18 @@
 package dev.barrikeit.service;
 
+import dev.barrikeit.config.ApplicationProperties;
 import dev.barrikeit.model.domain.Role;
 import dev.barrikeit.model.domain.User;
 import dev.barrikeit.model.domain.UserSecurity;
 import dev.barrikeit.model.repository.RoleRepository;
 import dev.barrikeit.model.repository.UserRepository;
 import dev.barrikeit.core.security.service.UserSessionService;
+import dev.barrikeit.core.security.util.HashEncodeUtil;
 import dev.barrikeit.core.service.base.GenericCrudService;
 import dev.barrikeit.service.dto.UserDto;
 import dev.barrikeit.service.mapper.UserMapper;
 import dev.barrikeit.util.EmailUtil;
+import dev.barrikeit.util.VerificationCode;
 import dev.barrikeit.core.util.RandomUtil;
 import dev.barrikeit.core.util.TimeUtil;
 import dev.barrikeit.util.constants.ExceptionConstants;
@@ -17,6 +20,9 @@ import dev.barrikeit.util.enums.EmailType;
 import dev.barrikeit.core.exception.BadRequestException;
 import dev.barrikeit.core.exception.NotFoundException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -27,6 +33,7 @@ import org.springframework.security.crypto.factory.PasswordEncoderFactories;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Slf4j
 @Service
@@ -38,17 +45,23 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   private final UserSessionService userSessionService;
   private final PasswordEncoder passwordEncoder =
       PasswordEncoderFactories.createDelegatingPasswordEncoder();
+  private final TransactionTemplate transaction;
+  private final Duration resetCodeValidity;
 
   public UserCrudService(
       UserRepository repository,
       UserMapper mapper,
       RoleRepository roleRepository,
-      UserSessionService userSessionService) {
+      UserSessionService userSessionService,
+      TransactionTemplate transaction,
+      ApplicationProperties.AccountProperties accountProperties) {
     super(repository, mapper);
     this.repository = repository;
     this.mapper = mapper;
     this.roleRepository = roleRepository;
     this.userSessionService = userSessionService;
+    this.transaction = transaction;
+    this.resetCodeValidity = accountProperties.getResetCodeValidity();
   }
 
   /** Like core's, whose error has a text in English only. */
@@ -74,9 +87,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   @Transactional
   public UserDto save(UserDto dto) {
     User user = validateUserToCreateUpdate(dto, true);
-    if (isPasswordTooLong(dto.getPassword())) {
-      throw new BadRequestException(ExceptionConstants.ERROR_USER_PASSWORD_TOO_LONG);
-    }
+    rejectTooLong(dto.getPassword());
     generateUserForCreateUpdate(dto, user);
     UserSecurity security = new UserSecurity();
     security.setOwner(user); // takes its id from the user
@@ -110,15 +121,16 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   @Transactional
   public UserDto disable(UUID id) {
     rejectOwnAccount(id);
-    User user = findUser(id);
+    User user = lockUser(id);
     user.getSecurity().setEnabled(false);
     user.getSecurity().setVerificationToken(null); // or the user could enable the account again
+    user.getSecurity().cancelResetCode();
     return saveBlocked(user, EmailType.DISABLED_USER);
   }
 
   @Transactional
   public UserDto enable(UUID id) {
-    User user = findUser(id);
+    User user = lockUser(id);
     user.getSecurity().setEnabled(true);
     user.getSecurity().setVerificationToken(null);
     return saveSecurity(user, EmailType.ENABLED_USER);
@@ -127,23 +139,115 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   @Transactional
   public UserDto ban(UUID id, String reason) {
     rejectOwnAccount(id);
-    User user = findUser(id);
+    User user = lockUser(id);
     user.getSecurity().setBanned(true);
     user.getSecurity().setBanDate(TimeUtil.offsetDateTimeNow());
     user.getSecurity().setBanReason(reason);
     user.getSecurity().setVerificationToken(null);
+    user.getSecurity().cancelResetCode();
     return saveBlocked(user, EmailType.BANNED_USER);
   }
 
   /** Also ends the lockout after failed logins. */
   @Transactional
   public UserDto unban(UUID id) {
-    User user = findUser(id);
+    User user = lockUser(id);
     user.getSecurity().setBanned(false);
     user.getSecurity().setBanDate(null);
     user.getSecurity().setBanReason(null);
     user.getSecurity().setLoginAttempts(0);
     return saveSecurity(user, EmailType.UNBANNED_USER);
+  }
+
+  /** Ends all the sessions of the user. The new password must already meet {@code @Password}. */
+  public void changePassword(UUID id, String currentPassword, String newPassword) {
+    rejectTooLong(newPassword);
+    String currentHash = findUser(id).getPassword();
+    if (isPasswordTooLong(currentPassword)
+        || !passwordEncoder.matches(currentPassword, currentHash)) {
+      throw new BadRequestException(ExceptionConstants.ERROR_USER_WRONG_PASSWORD);
+    }
+    if (newPassword.equals(currentPassword)) {
+      throw new BadRequestException(ExceptionConstants.ERROR_USER_SAME_PASSWORD);
+    }
+    String newHash = passwordEncoder.encode(newPassword); // slow, so before locking the user
+    boolean changed =
+        Boolean.TRUE.equals(
+            transaction.execute(
+                status -> {
+                  User user = lockUser(id);
+                  if (!currentHash.equals(user.getPassword())) {
+                    return false;
+                  }
+                  setPassword(user, newHash);
+                  return true;
+                }));
+    if (!changed) { // it was changed or reset meanwhile
+      changePassword(id, currentPassword, newPassword);
+    }
+  }
+
+  /**
+   * Replaces the previous code, if there was one. The result is for an administrator to give to the
+   * user: whoever has it can set the password.
+   */
+  @Transactional
+  public String createResetCode(UUID id) {
+    UserSecurity security = lockUser(id).getSecurity();
+    if (!security.isEnabled() || security.isBanned()) {
+      throw new BadRequestException(ExceptionConstants.ERROR_USER_BLOCKED);
+    }
+    String code;
+    do {
+      code = VerificationCode.random();
+    } while (repository.findIdByResetCode(hashResetCode(code)).isPresent());
+    security.setResetCode(hashResetCode(code));
+    security.setResetCodeExpiresAt(TimeUtil.offsetDateTimeNow().plus(resetCodeValidity));
+    return code;
+  }
+
+  /** Ends all the sessions of the user. The new password must already meet {@code @Password}. */
+  public void resetPassword(String code, String newPassword) {
+    rejectTooLong(newPassword);
+    String resetCode =
+        Optional.ofNullable(code)
+            .flatMap(VerificationCode::parse)
+            .map(UserCrudService::hashResetCode)
+            .orElseThrow(UserCrudService::invalidCode);
+    UUID id = repository.findIdByResetCode(resetCode).orElseThrow(UserCrudService::invalidCode);
+    String newHash = passwordEncoder.encode(newPassword); // slow, so before locking the user
+    transaction.executeWithoutResult(
+        status -> {
+          User user = repository.findLocked(id).orElseThrow(UserCrudService::invalidCode);
+          UserSecurity security = user.getSecurity();
+          if (!resetCode.equals(security.getResetCode()) // used, replaced or cancelled meanwhile
+              || !security.getResetCodeExpiresAt().isAfter(TimeUtil.offsetDateTimeNow())) {
+            throw invalidCode();
+          }
+          security.setLoginAttempts(0);
+          setPassword(user, newHash);
+        });
+  }
+
+  private void setPassword(User user, String hash) {
+    user.setPassword(hash);
+    user.getSecurity().cancelResetCode();
+    repository.save(user);
+    userSessionService.revokeAll(user.getId());
+  }
+
+  private static String hashResetCode(String code) {
+    return HexFormat.of().formatHex(HashEncodeUtil.sha256Bytes(code));
+  }
+
+  private static NotFoundException invalidCode() {
+    return new NotFoundException(ExceptionConstants.ERROR_USER_INVALID_CODE);
+  }
+
+  private static void rejectTooLong(String password) {
+    if (isPasswordTooLong(password)) {
+      throw new BadRequestException(ExceptionConstants.ERROR_USER_PASSWORD_TOO_LONG);
+    }
   }
 
   /** BCrypt only reads the first 72 bytes of a password, which are not the same as characters. */
@@ -154,6 +258,12 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   private User findUser(UUID id) {
     return repository
         .findById(id)
+        .orElseThrow(() -> new NotFoundException(ExceptionConstants.ERROR_NOT_FOUND, id));
+  }
+
+  private User lockUser(UUID id) {
+    return repository
+        .findLocked(id)
         .orElseThrow(() -> new NotFoundException(ExceptionConstants.ERROR_NOT_FOUND, id));
   }
 

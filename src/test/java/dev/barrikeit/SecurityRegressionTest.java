@@ -57,11 +57,23 @@ class SecurityRegressionTest {
   }
 
   @Test
+  void passwordsAreLimitedTogetherWithTheLogin() throws Exception {
+    assertThat(login("/login", "10.0.0.1")).isEqualTo(401);
+    assertThat(send("PUT", "/users/me/password", "{}").statusCode()).isEqualTo(401);
+    for (String path : List.of("/auth/password/reset", "/auth/p%61ssword/reset", "/auth/password/reset")) {
+      assertThat(send("PUT", path, "{}").statusCode()).isEqualTo(400);
+    }
+    assertThat(send("PUT", "/auth/password/reset", "{}").statusCode()).isEqualTo(429);
+    assertThat(send("PUT", "/users/me/password", "{}").statusCode()).isEqualTo(429);
+    assertThat(login("/login", "10.0.0.1")).isEqualTo(429);
+  }
+
+  @Test
   void onlyAnAccessTokenOpensASession() throws Exception {
     BasicUserDetails user =
         new BasicUserDetails(
             UUID.randomUUID(), "someone", "", true, false,
-            List.of(new SimpleGrantedAuthority("US")), List.of());
+            List.of(new SimpleGrantedAuthority("ADM")), List.of());
     String access = UUID.randomUUID().toString();
     String refresh = UUID.randomUUID().toString();
     var now = TimeUtil.offsetDateTimeNow();

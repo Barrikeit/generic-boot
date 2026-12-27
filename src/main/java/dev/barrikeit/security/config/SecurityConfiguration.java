@@ -8,8 +8,11 @@ import dev.barrikeit.core.security.filter.JwtFilter;
 import dev.barrikeit.core.security.filter.RateLimitingFilter;
 import dev.barrikeit.core.security.service.UserSessionService;
 import dev.barrikeit.core.security.util.JwtUtil;
+import dev.barrikeit.model.repository.UserRepository;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.BiPredicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -17,10 +20,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.header.HeaderWriter;
 import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
@@ -60,6 +68,7 @@ public class SecurityConfiguration {
   private final SecurityExceptionHandler exceptionHandler;
   private final JwtUtil jwtUtil;
   private final UserSessionService userSessionService;
+  private final UserRepository userRepository;
 
   /**
    * Defines the main {@link SecurityFilterChain} for the application.
@@ -126,7 +135,16 @@ public class SecurityConfiguration {
                     // path is left out
                     .requestMatchers(HttpMethod.PUT, apiPath + "/users/id/**")
                     .hasAuthority("ADM")
-                    .requestMatchers(apiPath + "/users/**", apiPath + "/roles/**")
+                    .requestMatchers(apiPath + "/users/me", apiPath + "/users/me/password")
+                    .authenticated()
+                    .requestMatchers(apiPath + "/users/id/{user}")
+                    .access(administratorOr((id, user) -> id.toString().equalsIgnoreCase(user)))
+                    .requestMatchers(apiPath + "/users/{user}")
+                    .access(administratorOr(userRepository::isUsernameOf))
+                    // The list, the search, and any other spelling of the addresses above
+                    .requestMatchers(apiPath + "/users/**")
+                    .hasAuthority("ADM")
+                    .requestMatchers(apiPath + "/roles/**")
                     .authenticated()
                     .anyRequest()
                     .authenticated());
@@ -136,6 +154,22 @@ public class SecurityConfiguration {
     http.addFilterAfter(jwtFilter(), AppHeaderValidatorFilter.class);
 
     return http.build();
+  }
+
+  /**
+   * Administrators, and the user that the address names in {@code {user}}. Decided before looking
+   * for that user, so the answer to anyone else doesn't tell whether it exists.
+   *
+   * @param isSame whether a logged-in user, given by id, is the one of the address
+   */
+  private static AuthorizationManager<RequestAuthorizationContext> administratorOr(
+      BiPredicate<UUID, String> isSame) {
+    return AuthorizationManagers.anyOf(
+        AuthorityAuthorizationManager.hasAuthority("ADM"),
+        (authentication, context) ->
+            new AuthorizationDecision(
+                authentication.get().getPrincipal() instanceof UUID id
+                    && isSame.test(id, context.getVariables().get("user"))));
   }
 
   /** Swagger UI needs inline styles and images: allowed only in its own pages. */
@@ -178,7 +212,12 @@ public class SecurityConfiguration {
         rl.getCapacity(),
         rl.getRefillTokens(),
         rl.getRefillPeriodMinutes(),
-        List.of("/auth/login", "/auth/register", "/auth/refresh"),
+        List.of(
+            "/auth/login",
+            "/auth/register",
+            "/auth/refresh",
+            "/auth/password/reset",
+            "/users/me/password"),
         rl.getTrustedProxies());
   }
 

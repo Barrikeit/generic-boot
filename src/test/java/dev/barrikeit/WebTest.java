@@ -1,6 +1,7 @@
 package dev.barrikeit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -94,6 +96,10 @@ class WebTest {
                     + " values (?, ?, ?, 0)",
                 id, i % 3 != 1, i % 5 == 2);
           }
+          jdbc.update("insert into generic.roles (id, code, name) values (900, 'ADM', 'Admin')");
+          jdbc.update( // only an administrator can search
+              "insert into generic.user_roles (id_user, id_role)"
+                  + " select id, 900 from generic.users where username = 'user0'");
         });
   }
 
@@ -235,6 +241,52 @@ class WebTest {
     assertThat(names(answer.path("content").path("content"))).hasSize(6).contains("user12");
   }
 
+  @Test
+  void aUserMustHaveAllTheRolesOfASearch() throws Exception {
+    transaction.executeWithoutResult(
+        status -> {
+          jdbc.update("insert into generic.roles (id, code, name) values (901, 'AAA', 'First')");
+          jdbc.update("insert into generic.roles (id, code, name) values (902, 'BBB', 'Second')");
+          for (String userRole :
+              List.of("user1 901", "user1 902", "user2 901", "user2 902", "user3 901", "user4 902")) {
+            String[] parts = userRole.split(" ");
+            jdbc.update(
+                "insert into generic.user_roles (id_user, id_role)"
+                    + " select id, ? from generic.users where username = ?",
+                Integer.valueOf(parts[1]), parts[0]);
+          }
+        });
+    String token = login("user0");
+    for (String operator : List.of(":", "!", "%3E", "%3C", "%3D")) { // it makes no difference
+      String first = "roles" + operator + "AAA;";
+      String second = "roles" + operator + "BBB;";
+      assertFound(token, first, "user1", "user2", "user3");
+      assertFound(token, first + first, "user1", "user2", "user3");
+      assertFound(token, first + second + first, "user1", "user2");
+      assertFound(token, "banned:true;" + first + "username:user;" + second, "user2");
+      assertFound(token, first + "roles" + operator + "NOP;");
+    }
+    assertTimeout(
+        Duration.ofSeconds(10),
+        () -> {
+          assertFound(token, "roles:AAA;roles:BBB;".repeat(150), "user1", "user2");
+          assertFound(token, "roles:AAA;" + "banned:true;enabled:true;".repeat(150), "user2");
+        });
+  }
+
+  /** Searches with and without a sort by roles, and also checks the total. */
+  private void assertFound(String token, String search, String... expected) throws Exception {
+    for (String sort : List.of("username", "roles&sort=username")) {
+      String query = API + "/users?size=2&sort=" + sort + "&search=" + search;
+      JsonNode page =
+          JSON.readTree(send("GET", query, null, "Authorization", token).body()).path("content");
+      assertThat(page.path("totalElements").asInt(-1)).as(query).isEqualTo(expected.length);
+      assertThat(names(users("?sort=" + sort + "&search=" + search, token)))
+          .as(query)
+          .containsExactlyInAnyOrder(expected);
+    }
+  }
+
   private static List<String> names(JsonNode users) {
     List<String> names = new ArrayList<>();
     users.forEach(user -> names.add(user.path("username").asText()));
@@ -251,7 +303,7 @@ class WebTest {
           jdbc.update(
               "insert into generic.user_roles (id_user, id_role)"
                   + " select s.id_user, r.id from generic.user_security s, generic.roles r"
-                  + " where r.code = 'BBB' or s.enabled"); // two thirds have three roles
+                  + " where r.id > 900 and (r.code = 'BBB' or s.enabled)"); // two thirds have three roles
         });
     String token = login("user0");
     for (String direction : List.of("asc", "desc")) {

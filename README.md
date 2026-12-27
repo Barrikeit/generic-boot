@@ -111,6 +111,16 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
   their verification token. Nobody can do it to their own account. The lockout after failed logins is a ban too, lifted
   with `unban`, but it keeps the sessions, or anyone could log a user out by guessing passwords. Failed logins on an
   account that is already banned change nothing.
+- **Simultaneous changes** — whoever changes the security data of an account, its password or its sessions locks its row
+  first (`UserRepository.findLocked`), so a login, a refresh or a verification cannot undo a ban or leave a session open
+  after it. New code that changes any of that must start there too.
+- **Reading users** — only `ADM` lists, searches and reads other users. Everyone else gets their own account, and the
+  same 403 for any other, whether it exists or not.
+- **Passwords** — changing or resetting a password ends all the sessions of the user. An administrator can get a code for
+  a user who has forgotten it, valid once and for `accounts.reset-code-validity` (24 hours by default). The database keeps
+  only its SHA-256. A new code, a password change, a ban, a lockout or disabling the account cancels it, and it never
+  enables or unbans an account.
+- **Rate limit** — login, registration, refresh, password change and password reset share one allowance for each address.
 - **CSRF** — disabled for this API (Bearer tokens in `Authorization` headers are not CSRF-prone).
 - **CORS** — configured per profile via `security.cors.allowed.origins`.
 - **Unknown addresses** — 404 with a valid token, 401 without one.
@@ -133,10 +143,19 @@ POST /auth/login        → { token, refreshToken, expireAt, expireRefreshAt }
 POST /auth/refresh      → new token pair (pass refresh token in refresh-token header)
 POST /auth/logout       → revokes session
 POST /auth/check        → validates session
+
+PUT  /users/me/password → changes the password, given the current one, and ends all sessions
+
+Forgotten password:
+PUT  /users/id/{id}/reset-password → an administrator gets a code of 8 characters and gives it to the user
+PUT  /auth/password/reset          → the user sets a new password with that code, without logging in
 ```
 
 `register` returns the verification token because this template sends no email. That proves nothing about the address: a
 real project must send the token by email (`EmailUtil`, called from `UserCrudService.save`) and stop returning it.
+
+The bodies of the last requests are `{"currentPassword": "...", "newPassword": "..."}` and
+`{"code": "...", "newPassword": "..."}`. Case, spaces and hyphens in the code are ignored.
 
 ---
 
@@ -154,15 +173,18 @@ curl -X POST http://localhost:9891/{APP_NAME}/api/v1/auth/login \
 | Endpoint                 | Auth            | Description                                          |
 |--------------------------|-----------------|------------------------------------------------------|
 | `GET /version`           | public          | App name, version, build, environment                |
-| `GET /auth/**`           | public          | Authentication flows                                 |
+| `/auth/**`               | public          | Authentication flows, and setting a new password with a code |
 | `GET /public/**`         | public          | OpenAPI docs                                         |
-| `GET /users`             | authenticated   | Paginated user search (`?page=&size=&sort=&search=`) |
-| `GET /users/{username}`  | authenticated   | Find user by username                                |
-| `GET /users/id/{id}`     | authenticated   | Find user by UUID                                    |
+| `GET /users/me`          | authenticated   | The logged-in user                                   |
+| `PUT /users/me/password` | authenticated   | Change your own password and end all your sessions   |
+| `GET /users`             | `ADM` authority | Paginated user search (`?page=&size=&sort=&search=`) |
+| `GET /users/{username}`  | `ADM`, or your own | Find user by username                             |
+| `GET /users/id/{id}`     | `ADM`, or your own | Find user by UUID                                 |
 | `PUT /users/id/{id}/disable` | `ADM` authority | Disable a user and end their sessions            |
 | `PUT /users/id/{id}/enable`  | `ADM` authority | Enable a user                                    |
 | `PUT /users/id/{id}/ban`     | `ADM` authority | Ban a user and end their sessions; optional body `{"reason": "..."}`, 255 characters at most |
 | `PUT /users/id/{id}/unban`   | `ADM` authority | Lift a ban or a lockout                          |
+| `PUT /users/id/{id}/reset-password` | `ADM` authority | Get a code for the user to set a new password; 400 if the account is disabled or banned |
 | `GET /roles/code/{code}` | authenticated   | Find role by code                                    |
 | `GET /watchdog/**`       | `WTC` authority | Watchdog-only endpoints                              |
 
@@ -259,9 +281,9 @@ Collections available in `src/main/resources/postman/`. Import `environment.vari
 first, and select the environment `local`. Its values are those of `dev`, with the seed administrator.
 
 Run `1. Environment SetUp` and then `2. Generic`, each from start to finish: the first one registers a new user, and the
-second one logs the administrator in and works with that user. Logging in stores the tokens for the other requests. The
-two together make four logins, registrations and refreshes, and the rate limit allows five a minute, so wait a minute
-before running them again.
+second one logs the administrator in and works with that user, whose password it resets and changes. Logging in stores
+the tokens for the other requests. The two together make seven requests with a rate limit, which allows five a minute:
+the last three wait 13 seconds each. Wait a minute before running the collections again.
 
 They also run with [newman](https://github.com/postmanlabs/newman), from that folder:
 
