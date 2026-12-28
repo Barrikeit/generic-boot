@@ -7,12 +7,11 @@ import dev.barrikeit.model.domain.UserSecurity;
 import dev.barrikeit.model.repository.RoleRepository;
 import dev.barrikeit.model.repository.UserRepository;
 import dev.barrikeit.core.security.service.UserSessionService;
-import dev.barrikeit.core.security.util.HashEncodeUtil;
 import dev.barrikeit.core.service.base.GenericCrudService;
 import dev.barrikeit.service.dto.UserDto;
 import dev.barrikeit.service.mapper.UserMapper;
 import dev.barrikeit.util.EmailUtil;
-import dev.barrikeit.util.VerificationCode;
+import dev.barrikeit.core.util.VerificationCode;
 import dev.barrikeit.core.util.RandomUtil;
 import dev.barrikeit.core.util.TimeUtil;
 import dev.barrikeit.util.constants.ExceptionConstants;
@@ -21,7 +20,6 @@ import dev.barrikeit.core.exception.BadRequestException;
 import dev.barrikeit.core.exception.NotFoundException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -200,8 +198,8 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     String code;
     do {
       code = VerificationCode.random();
-    } while (repository.findIdByResetCode(hashResetCode(code)).isPresent());
-    security.setResetCode(hashResetCode(code));
+    } while (repository.findIdByResetCode(VerificationCode.hash(code)).isPresent());
+    security.setResetCode(VerificationCode.hash(code));
     security.setResetCodeExpiresAt(TimeUtil.offsetDateTimeNow().plus(resetCodeValidity));
     return code;
   }
@@ -212,7 +210,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     String resetCode =
         Optional.ofNullable(code)
             .flatMap(VerificationCode::parse)
-            .map(UserCrudService::hashResetCode)
+            .map(VerificationCode::hash)
             .orElseThrow(UserCrudService::invalidCode);
     UUID id = repository.findIdByResetCode(resetCode).orElseThrow(UserCrudService::invalidCode);
     String newHash = passwordEncoder.encode(newPassword); // slow, so before locking the user
@@ -234,10 +232,6 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     user.getSecurity().cancelResetCode();
     repository.save(user);
     userSessionService.revokeAll(user.getId());
-  }
-
-  private static String hashResetCode(String code) {
-    return HexFormat.of().formatHex(HashEncodeUtil.sha256Bytes(code));
   }
 
   private static NotFoundException invalidCode() {
