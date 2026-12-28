@@ -10,14 +10,14 @@ server:
   servlet:
     context-path: /
     api-path: /api/v1
-    encoding:
-      charset: UTF-8
-      enabled: true
-      force: true
-      force-response: true
 
 spring:
   application.name: ${app.name:generic-boot}
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+      force-response: true
   profiles:
     default: dev
   config:

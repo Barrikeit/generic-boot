@@ -48,6 +48,9 @@ public class AppExceptionController {
   public ProblemDetail handleErrorResponse(ErrorResponseException ex, HttpServletRequest req) {
     log.debug("ErrorResponseException: {}", ex.getStatusCode());
     ProblemDetail problem = ex.getBody();
+    if (problem.getType() == null) {
+      problem.setType(URI.create("about:blank")); // Spring 7 no longer sends it by itself
+    }
     String code = ex.getDetailMessageCode(); // in a GenericException, it can be the text itself
     String withoutText = ex instanceof GenericException ? code : "";
     String text = messages.getMessage(code, ex.getDetailMessageArguments(), withoutText);

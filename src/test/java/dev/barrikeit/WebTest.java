@@ -3,8 +3,6 @@ package dev.barrikeit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.barrikeit.util.constants.ExceptionConstants;
 import dev.barrikeit.util.exceptions.GenericException;
 import java.net.URI;
@@ -31,6 +29,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** Runs the whole application, on H2: languages, sorting, API docs, addresses and health. */
 @SpringBootTest(
@@ -439,6 +439,22 @@ class WebTest {
   private HttpResponse<String> tryLogin(String username, String password) throws Exception {
     String body = "{\"username\":\"%s\",\"password\":\"%s\"}".formatted(username, password);
     return send("POST", API + "/auth/login", body);
+  }
+
+  /** With Tomcat 11, whoever read the first parameter got an exception, and it was a 500. */
+  @Test
+  void aBadlyEncodedParameterIsABadRequest() throws Exception {
+    String login = "{\"username\":\"a\",\"password\":\"b\"}";
+    for (String query : new String[] {"?x=%FF", "?&&=&"}) {
+      for (HttpResponse<String> response :
+          List.of(
+              anonymous("GET", "/actuator/health" + query),
+              send("GET", API + "/version" + query, null),
+              send("POST", API + "/auth/login" + query, login))) {
+        assertThat(response.statusCode()).as(response.uri().toString()).isEqualTo(400);
+        assertThat(response.body()).contains("\"type\":\"urn:error:bad-request\"");
+      }
+    }
   }
 
   private HttpResponse<String> send(String method, String path, String body, String... headers)
