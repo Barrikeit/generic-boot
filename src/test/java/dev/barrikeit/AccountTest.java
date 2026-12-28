@@ -5,21 +5,27 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
 import dev.barrikeit.core.exception.BadRequestException;
+import dev.barrikeit.core.security.config.SecurityProperties;
+import dev.barrikeit.core.security.data.entity.BasicUserDetails;
 import dev.barrikeit.core.security.service.UserSessionService;
 import dev.barrikeit.core.security.util.JwtConstants;
+import dev.barrikeit.core.security.util.JwtUtil;
 import dev.barrikeit.model.domain.Role;
 import dev.barrikeit.model.repository.RoleRepository;
 import dev.barrikeit.service.UserCrudService;
 import dev.barrikeit.service.dto.UserDto;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -28,10 +34,14 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -41,6 +51,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** Runs the whole application, on H2: registration, blocked users, searches and error texts. */
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
@@ -78,6 +89,8 @@ class AccountTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired TransactionTemplate transaction; // the pool does not commit by itself
   @Autowired UserCrudService users;
+  @Autowired JwtUtil jwtUtil;
+  @Autowired SecurityProperties security;
   @MockitoSpyBean UserSessionService sessions;
 
   @BeforeEach
@@ -354,20 +367,165 @@ class AccountTest {
   }
 
   @Test
-  void failedLoginsLockTheAccountButDoNotEndItsSessions() throws Exception {
+  void theTenthWrongPasswordInARowLocksTheAccountButNotItsSessions() throws Exception {
     JsonNode login = login("keit");
+    fail("keit", 9);
+    login("keit"); // they were not in a row
+    fail("keit", 9);
+    assertThat(lock("keit")).containsEntry("LOCKED_UNTIL", null);
+    OffsetDateTime before = OffsetDateTime.now();
+    fail("keit", 1);
 
-    for (int i = 0; i < 11; i++) {
-      assertThat(tryLogin("keit", "wrong", "en").statusCode()).isEqualTo(401);
-    }
+    OffsetDateTime until = (OffsetDateTime) lock("keit").get("LOCKED_UNTIL");
+    assertThat(until).isBetween(before.plusMinutes(29), OffsetDateTime.now().plusMinutes(30));
+    assertThat(flags("keit")).containsEntry("BANNED", false).containsEntry("BAN_DATE", null);
+    Map<String, Object> locked = lock("keit");
+    assertLoginRefusedAsWrong("keit");
+    fail("keit", 12);
+    assertThat(lock("keit")).as("neither longer nor counted").isEqualTo(locked);
 
-    assertThat(tryLogin("keit", PASSWORD, "en").body()).contains("The account is locked");
-    assertThat(flags("keit")).containsEntry("BANNED", true);
     assertThat(users(login).statusCode()).isEqualTo(200);
+    HttpResponse<String> refreshed = refresh(login);
+    assertThat(refreshed.statusCode()).as(refreshed.body()).isEqualTo(200);
+    JsonNode renewed = JSON.readTree(refreshed.body()).path("content");
+    assertThat(change("keit", "ban", null, admin()).statusCode()).isEqualTo(200);
+    assertThat(users(renewed).statusCode()).isEqualTo(401);
+    assertThat(refresh(renewed).statusCode()).isEqualTo(401);
+  }
 
+  @Test
+  void theLockEndsByItselfAndTheCountStartsAgain() throws Exception {
+    fail("keit", 10);
+    endLock("keit");
+    fail("keit", 1);
+    assertThat(lock("keit")).containsEntry("LOGIN_ATTEMPTS", 1).containsEntry("LOCKED_UNTIL", null);
+    fail("keit", 8);
+    login("keit");
+
+    fail("keit", 10);
+    assertLoginRefusedAsWrong("keit");
+    endLock("keit");
+    login("keit");
+    assertThat(lock("keit")).containsEntry("LOGIN_ATTEMPTS", 0).containsEntry("LOCKED_UNTIL", null);
+  }
+
+  @Test
+  void unbanningEndsTheLock() throws Exception {
+    fail("keit", 10);
     assertThat(change("keit", "unban", null, admin()).statusCode()).isEqualTo(200);
-    assertThat(tryLogin("keit", "wrong", "en").statusCode()).isEqualTo(401);
+    fail("keit", 1);
     login("keit"); // the counter started again
+  }
+
+  /** With the right password, the answer is that of the ban whether there is a lock or not. */
+  @Test
+  void theLockNeitherHidesNorLiftsABan() throws Exception {
+    String admin = admin();
+    fail("keit", 10);
+    assertThat(change("keit", "enable", null, admin).statusCode()).isEqualTo(200);
+    assertLoginRefusedAsWrong("keit"); // enabling is not unbanning
+    change("keit", "ban", "{\"reason\":\"spam\"}", admin);
+    for (int i = 0; i < 2; i++) {
+      assertThat(tryLogin("keit", PASSWORD, "en").body()).contains("The account is locked");
+      assertThat(flags("keit")).containsEntry("BANNED", true).containsEntry("BAN_REASON", "spam");
+      endLock("keit");
+    }
+    change("keit", "unban", null, admin);
+    login("keit");
+  }
+
+  @Test
+  void onlyAnAdministratorSeesTheLock() throws Exception {
+    String keith = bearer(login("KEITH"));
+    String admin = admin();
+    String id = "/users/id/" + id("KEITH");
+    assertThat(send("GET", "/users/KEITH", null, admin).body()).doesNotContain("lockedUntil");
+    fail("KEITH", 10);
+
+    for (String own : List.of("/users/me", "/users/KEITH", id)) {
+      HttpResponse<String> response = send("GET", own, null, keith);
+      assertThat(response.statusCode()).isEqualTo(200);
+      assertThat(response.body()).contains("security").doesNotContain("lockedUntil");
+    }
+    for (String path : List.of("/users/KEITH", id, "/users?search=username%3DKEITH")) {
+      assertThat(send("GET", path, null, admin).body())
+          .as(path)
+          .containsPattern("\"lockedUntil\":\"\\d\\d/\\d\\d/\\d{4} \\d\\d:\\d\\d:\\d\\d\"");
+    }
+    endLock("KEITH");
+    assertThat(send("GET", id, null, admin).body()).doesNotContain("lockedUntil");
+  }
+
+  // Codes and sessions
+
+  @Test
+  void aVerificationTokenThatCannotBeOneIsLikeAnUnknownOne(CapturedOutput output) throws Exception {
+    int before = output.getAll().length();
+    for (String token :
+        List.of("unknown", "", "%20", "%00", "abc%00def", "%F0%9F%98%80", "%25", "%3Cb%3Ex%3C%2Fb%3E",
+            "'%20or%201=1", "x".repeat(21), "x".repeat(5000))) {
+      for (String language : List.of("en", "es")) {
+        HttpResponse<String> response =
+            send("PUT", "/auth/verify?t=" + token, null, null, "Accept-Language", language);
+        assertThat(response.statusCode()).as(token).isEqualTo(404);
+        assertThat(JSON.readTree(response.body()).path("title").asText())
+            .isEqualTo(
+                language.equals("en")
+                    ? "The code is not valid, has expired or has already been used"
+                    : "El código no es válido, ha caducado o ya se ha usado");
+        if (token.length() > 6) assertThat(response.body()).doesNotContain(token);
+      }
+      if (!token.contains("%")) continue;
+      assertThat(
+              send("PUT", "/auth/password/reset",
+                      JSON.createObjectNode()
+                          .put("code", URLDecoder.decode(token, StandardCharsets.UTF_8))
+                          .put("newPassword", PASSWORD)
+                          .toString(),
+                      null)
+                  .statusCode())
+          .as(token)
+          .isEqualTo(404);
+    }
+    assertThat(output.getAll().substring(before)).doesNotContain("UnhandledException", "SEVERE");
+  }
+
+  @Test
+  void checkingASession() throws Exception {
+    JsonNode login = login("keit");
+    HttpResponse<String> valid = check(bearer(login));
+    assertThat(valid.statusCode()).isEqualTo(200);
+    JsonNode content = JSON.readTree(valid.body()).path("content");
+    assertThat(content.path("token")).isEqualTo(login.path("token"));
+    assertThat(content.path("expireAt")).isEqualTo(login.path("expireAt"));
+
+    assertNoSession(null, "The session token is missing");
+    assertNoSession("Basic a2VpdDp4", "The session token is missing");
+    assertNoSession("Bearer nonsense", "The session is not valid");
+    assertNoSession("Bearer a.b.c", "The session is not valid");
+    assertNoSession(bearer(login) + "x", "The session is not valid");
+    assertNoSession("Bearer " + login.path("refreshToken").asText(), "The session is not valid");
+    assertNoSession(bearer(login("KEITH"), -1), "The session has expired");
+    assertThat(send("POST", "/auth/logout", null, bearer(login)).statusCode()).isEqualTo(200);
+    assertNoSession(bearer(login), "The session is not valid");
+  }
+
+  private void assertNoSession(String authorization, String detail) throws Exception {
+    HttpResponse<String> response = check(authorization);
+    assertThat(response.statusCode()).as(authorization).isEqualTo(401);
+    JsonNode problem = JSON.readTree(response.body());
+    assertThat(problem.path("type").asText()).isEqualTo("urn:error:unauthorized");
+    assertThat(problem.path("detail").asText()).isEqualTo(detail);
+  }
+
+  @Test
+  void aFailureOfTheDatabaseIsNotAnInvalidSession() throws Exception {
+    String token = bearer(login("keit"));
+    var failure = new DataAccessResourceFailureException("test");
+    doThrow(failure).when(sessions).validateToken(any(), any()); // the filter reads it first
+    assertThat(check(token).statusCode()).isEqualTo(500);
+    doReturn(true).doThrow(failure).when(sessions).validateToken(any(), any());
+    assertThat(check(token).statusCode()).isEqualTo(500);
   }
 
   @Test
@@ -461,6 +619,55 @@ class AccountTest {
         "insert into generic.user_security (id_user, enabled, banned, login_attempts)"
             + " values (?, ?, ?, 0)",
         id, enabled, banned);
+  }
+
+  /** Wrong passwords. */
+  private void fail(String username, int times) throws Exception {
+    for (int i = 0; i < times; i++) {
+      assertThat(tryLogin(username, "wrong", "en").statusCode()).isEqualTo(401);
+    }
+  }
+
+  private void assertLoginRefusedAsWrong(String username) throws Exception {
+    HttpResponse<String> right = tryLogin(username, PASSWORD, "en");
+    HttpResponse<String> wrong = tryLogin(username, "wrong", "en");
+    assertThat(right.statusCode()).isEqualTo(401);
+    assertThat(right.body()).contains("Incorrect username or password");
+    String id = "\"correlationId\":\"[^\"]*\"";
+    assertThat(right.body().replaceAll(id, "")).isEqualTo(wrong.body().replaceAll(id, ""));
+  }
+
+  /** As if the time of the lock had passed. */
+  private void endLock(String username) {
+    transaction.executeWithoutResult(
+        status ->
+            jdbc.update(
+                "update generic.user_security set locked_until = ? where id_user = ?",
+                OffsetDateTime.now().minusSeconds(1), id(username)));
+  }
+
+  private Map<String, Object> lock(String username) {
+    return jdbc.queryForMap(
+        "select login_attempts, locked_until from generic.user_security where id_user = ?",
+        id(username));
+  }
+
+  private HttpResponse<String> check(String authorization) throws Exception {
+    return send("POST", "/auth/check", null, authorization, "Accept-Language", "en");
+  }
+
+  /** Another access token for the same session. */
+  private String bearer(JsonNode login, int seconds) {
+    String token = login.path("token").asText();
+    BasicUserDetails user =
+        new BasicUserDetails(
+            jwtUtil.extractUserId(token), "x", "", true, false, List.of(), List.of());
+    SecurityProperties settings = new SecurityProperties();
+    settings.setJwt(new SecurityProperties.JwtProperties());
+    settings.getJwt().setSecret(security.getJwt().getSecret());
+    settings.getJwt().setIssuer(security.getJwt().getIssuer());
+    settings.getJwt().setExpiration(seconds);
+    return "Bearer " + new JwtUtil(settings).generateAccessToken(user, jwtUtil.extractJti(token));
   }
 
   private Map<String, Object> flags(String username) {

@@ -141,7 +141,7 @@ class WebTest {
     String[] language = header == null ? new String[0] : new String[] {"Accept-Language", header};
     boolean english = expected.equals("en");
     assertThat(send("PUT", API + "/auth/verify" + (query.isEmpty() ? "?" : query + "&") + "t=no", null, language).body())
-        .contains(english ? "Entity not found" : "No se ha encontrado");
+        .contains(english ? "The code is not valid" : "digo no es v");
     String login = API + "/auth/login" + query;
     assertThat(send("POST", login, "{\"username\":\"nobody\",\"password\":\"x\"}", language).body())
         .contains(english ? "Incorrect username" : "Usuario o contrase");
@@ -163,7 +163,7 @@ class WebTest {
     assertText("GET", "/users?search=nope:x", token, "nope is not a valid search filter", "nope no es un filtro");
     assertText("GET", "/users?sort=nope", token, "nope is not a valid sort field", "nope no es un criterio");
     assertText("GET", "/users?search=nonsense", token, "A parameter of", "Un par");
-    assertText("POST", "/auth/check", null, "\"Unauthorized\"", "No autorizado");
+    assertText("POST", "/auth/check", null, "token is missing", "Falta el token");
     assertText("POST", "/auth/logout", null, "token is missing", "Falta el token");
     assertText("GET", "/public/generic-key", null, "your own account", "tu propia cuenta");
     assertText("GET", "/public/generic-args", null, "not found, 7", "entidad, 7");

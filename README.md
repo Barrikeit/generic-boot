@@ -108,9 +108,13 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
 - **Session tracking** — issued JTIs are stored in `user_sessions`; logout revokes both tokens. At
   `security.max-concurrent-sessions`, a new login ends the oldest session.
 - **Blocked users** — an administrator (`ADM`) can disable or ban a user, which ends their sessions at once and cancels
-  their verification token. Nobody can do it to their own account. The lockout after failed logins is a ban too, lifted
-  with `unban`, but it keeps the sessions, or anyone could log a user out by guessing passwords. Failed logins on an
-  account that is already banned change nothing.
+  their verification token. Nobody can do it to their own account. Failed logins on a banned account change nothing.
+- **Failed logins** — 10 wrong passwords in a row (`accounts.max-failed-logins`) lock the account for 30 minutes
+  (`accounts.lock-duration`). Meanwhile even the right password gets the usual wrong-credentials error, and more failures
+  neither count nor make it longer. `unban` or a new password set with a code ends it sooner. Open sessions go on and can
+  be refreshed, or anyone could log a user out by guessing passwords. It is not a ban: it never lifts one, and only
+  administrators see it, as `lockedUntil` in the `security` of a user, which is there only while the account is locked.
+  Up to `V1_5` the lockout was a ban without an end. The accounts it banned stay banned until an administrator lifts it.
 - **Simultaneous changes** — whoever changes the security data of an account, its password or its sessions locks its row
   first (`UserRepository.findLocked`), so a login, a refresh or a verification cannot undo a ban or leave a session open
   after it. New code that changes any of that must start there too.
@@ -119,10 +123,10 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
   password and takes about as long.
 - **Passwords** — changing or resetting a password ends all the sessions of the user. An administrator can get a code for
   a user who has forgotten it, valid once and for `accounts.reset-code-validity` (24 hours by default). The database keeps
-  only its SHA-256. A new code, a password change, a ban, a lockout or disabling the account cancels it, and it never
-  enables or unbans an account.
-- **Rate limit** — login, registration, refresh, password change and password reset share one allowance for each address, or
-  for each /64 network with IPv6. It is on unless `security.rate-limit.enabled` is `false`.
+  only its SHA-256. A new code, a password change, a ban or disabling the account cancels it, and it never enables or
+  unbans an account. It does end the lock of the failed logins.
+- **Rate limit** — login, registration, verification, refresh, password change and password reset share one allowance for
+  each address, or for each /64 network with IPv6. It is on unless `security.rate-limit.enabled` is `false`.
 - **CSRF** — disabled for this API (Bearer tokens in `Authorization` headers are not CSRF-prone).
 - **CORS** — configured per profile via `security.cors.allowed.origins`.
 - **CORS rules and security headers** — `SecurityConfiguration` takes them from core's `CorsSupport` and `SecurityHeaders`.
@@ -141,11 +145,11 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
 
 ```
 POST /auth/register     → verification token, URL-encoded; the account is disabled and has the role USR
-PUT  /auth/verify?t=... → enables the account; a token works once
+PUT  /auth/verify?t=... → enables the account; a token works once, and any other text is a 404
 POST /auth/login        → { token, refreshToken, expireAt, expireRefreshAt }
 POST /auth/refresh      → new token pair (pass refresh token in refresh-token header)
 POST /auth/logout       → revokes session
-POST /auth/check        → validates session
+POST /auth/check        → validates session: 401 if it is missing, expired, ended or not valid
 
 PUT  /users/me/password → changes the password, given the current one, and ends all sessions
 
@@ -186,7 +190,7 @@ curl -X POST http://localhost:9891/{APP_NAME}/api/v1/auth/login \
 | `PUT /users/id/{id}/disable` | `ADM` authority | Disable a user and end their sessions            |
 | `PUT /users/id/{id}/enable`  | `ADM` authority | Enable a user                                    |
 | `PUT /users/id/{id}/ban`     | `ADM` authority | Ban a user and end their sessions; optional body `{"reason": "..."}`, 255 characters at most |
-| `PUT /users/id/{id}/unban`   | `ADM` authority | Lift a ban or a lockout                          |
+| `PUT /users/id/{id}/unban`   | `ADM` authority | Lift a ban, and the lock of the failed logins    |
 | `PUT /users/id/{id}/reset-password` | `ADM` authority | Get a code for the user to set a new password; 400 if the account is disabled or banned |
 | `GET /roles/code/{code}` | authenticated   | Find role by code                                    |
 | `GET /watchdog/**`       | `WTC` authority | Watchdog-only endpoints                              |

@@ -257,13 +257,26 @@ class PasswordAndAccessTest {
   }
 
   @Test
-  void theLockoutCancelsTheCode() throws Exception {
-    String code = code("keit");
-    for (int i = 0; i < 11; i++) {
-      tryLogin("keit", "wrong");
+  void aCodeEndsTheLockButNeverABan() throws Exception {
+    String before = code("keit");
+    for (String code : new String[] {before, null}) { // from before the lock, and from during it
+      for (int i = 0; i < 10; i++) {
+        tryLogin("keit", "wrong");
+      }
+      assertThat(security("keit").get("LOCKED_UNTIL")).isNotNull();
+      assertThat(tryLogin("keit", OLD).statusCode()).isEqualTo(401);
+      assertThat(reset(code == null ? code("keit") : code, OLD, "en").statusCode()).isEqualTo(200);
+      assertThat(security("keit"))
+          .containsEntry("LOCKED_UNTIL", null)
+          .containsEntry("LOGIN_ATTEMPTS", 0);
+      login("keit", OLD);
     }
-    assertThat(security("keit")).containsEntry("BANNED", true).containsEntry("RESET_CODE", null);
+
+    String code = code("keit");
+    String admin = bearer(login("admin", OLD));
+    send("PUT", "/users/id/" + id("keit") + "/ban", null, admin);
     assertThat(reset(code, NEW, "en").statusCode()).isEqualTo(404);
+    assertThat(security("keit")).containsEntry("BANNED", true);
   }
 
   // At the same time
@@ -343,6 +356,21 @@ class PasswordAndAccessTest {
     Callable<HttpResponse<String>> wrong = () -> tryLogin("keit", "wrong");
     together(wrong, wrong, wrong, wrong, wrong, wrong, wrong);
     assertThat(security("keit")).containsEntry("LOGIN_ATTEMPTS", 7);
+  }
+
+  @Test
+  void simultaneousFailedLoginsLockTheAccountOnce() throws Exception {
+    Callable<HttpResponse<String>> wrong = () -> tryLogin("keit", "wrong");
+    for (int i = 0; i < 3; i++) {
+      together(wrong, wrong, wrong, wrong, wrong, wrong);
+    }
+    assertThat(security("keit")).containsEntry("LOGIN_ATTEMPTS", 10);
+    Object until = security("keit").get("LOCKED_UNTIL");
+    assertThat(until).isNotNull();
+    together(wrong, wrong, () -> tryLogin("keit", OLD), wrong);
+    assertThat(security("keit"))
+        .containsEntry("LOGIN_ATTEMPTS", 10)
+        .containsEntry("LOCKED_UNTIL", until);
   }
 
   @Test

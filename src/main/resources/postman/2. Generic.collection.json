@@ -461,7 +461,8 @@
 						"exec": [
 							"pm.test(\"Status 200\", () => pm.response.to.have.status(200));",
 							"pm.test(\"Answers OK\", () => pm.expect(pm.response.json().status).to.eql(\"OK\"));",
-							"pm.test(\"banned is false\", () => pm.expect(pm.response.json().content.security.banned).to.eql(false));"
+							"pm.test(\"banned is false\", () => pm.expect(pm.response.json().content.security.banned).to.eql(false));",
+							"pm.test(\"is not locked\", () => pm.expect(pm.response.json().content.security).to.not.have.property(\"lockedUntil\"));"
 						],
 						"type": "text/javascript",
 						"packages": {}
@@ -469,6 +470,7 @@
 				}
 			],
 			"request": {
+				"description": "Lifts a ban, and the lock of too many failed logins. While an account is locked, administrators get lockedUntil in its security.",
 				"auth": {
 					"type": "bearer",
 					"bearer": [

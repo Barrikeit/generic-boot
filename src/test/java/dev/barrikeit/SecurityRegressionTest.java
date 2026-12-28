@@ -69,6 +69,15 @@ class SecurityRegressionTest {
   }
 
   @Test
+  void verificationTokensAreLimitedTogetherWithTheLogin() throws Exception {
+    for (String path : List.of("verify?t=unknown", "v%65rify?t=unknown", "verify?t=%00", "verify?t=", "verify")) {
+      assertThat(send("PUT", "/auth/" + path, null).statusCode()).as(path).isIn(400, 404);
+    }
+    assertThat(send("PUT", "/auth/verify?t=unknown", null).statusCode()).isEqualTo(429);
+    assertThat(login("/login", "10.0.0.1")).isEqualTo(429);
+  }
+
+  @Test
   void onlyAnAccessTokenOpensASession() throws Exception {
     BasicUserDetails user =
         new BasicUserDetails(
@@ -92,8 +101,8 @@ class SecurityRegressionTest {
         .isEqualTo(400);
     assertThat(send("POST", "/auth/check", null, "Authorization", accessToken).body())
         .contains("\"OK\"");
-    assertThat(send("POST", "/auth/check", null, "Authorization", refreshToken).body())
-        .contains("UNAUTHORIZED");
+    assertThat(send("POST", "/auth/check", null, "Authorization", refreshToken).statusCode())
+        .isEqualTo(401);
   }
 
   @Test

@@ -53,6 +53,12 @@ public class UserSecurity extends GenericMappedEntity<UUID, User> {
       columnDefinition = EntityConstants.DATE_COLUMN_DEFINITION)
   private OffsetDateTime loginDate;
 
+  /** Set by too many failed logins. Apart from a ban, which only an administrator sets and lifts. */
+  @Column(
+      name = EntityConstants.LOCKED_UNTIL,
+      columnDefinition = EntityConstants.DATE_COLUMN_DEFINITION)
+  private OffsetDateTime lockedUntil;
+
   @NotNull
   @Column(name = EntityConstants.BANNED, nullable = false)
   private boolean banned = false;
@@ -73,6 +79,17 @@ public class UserSecurity extends GenericMappedEntity<UUID, User> {
       name = EntityConstants.RESET_CODE_EXPIRES_AT,
       columnDefinition = EntityConstants.DATE_COLUMN_DEFINITION)
   private OffsetDateTime resetCodeExpiresAt;
+
+  /** Whether failed logins keep it locked. It says nothing about a ban. */
+  public boolean isLockedAt(OffsetDateTime now) {
+    return lockedUntil != null && lockedUntil.isAfter(now);
+  }
+
+  /** Ends the lock of the failed logins, and counts them from 0 again. Never lifts a ban. */
+  public void unlock() {
+    loginAttempts = 0;
+    lockedUntil = null;
+  }
 
   public void cancelResetCode() {
     resetCode = null;

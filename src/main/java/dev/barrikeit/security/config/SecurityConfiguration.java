@@ -11,6 +11,7 @@ import dev.barrikeit.core.security.filter.RateLimitingFilter;
 import dev.barrikeit.core.security.service.UserSessionService;
 import dev.barrikeit.core.security.util.JwtUtil;
 import dev.barrikeit.model.repository.UserRepository;
+import jakarta.servlet.DispatcherType;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.BiPredicate;
@@ -97,7 +98,12 @@ public class SecurityConfiguration {
                     .accessDeniedHandler(exceptionHandler))
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers(HttpMethod.OPTIONS, "/**")
+                auth
+                    // The page of an error that no controller saw, such as a database that fails while
+                    // the token is checked: without this it is a 401. Nobody can ask for it directly
+                    .dispatcherTypeMatchers(DispatcherType.ERROR)
+                    .permitAll()
+                    .requestMatchers(HttpMethod.OPTIONS, "/**")
                     .permitAll()
                     .requestMatchers(
                         apiPath + "/public/**",
@@ -176,6 +182,7 @@ public class SecurityConfiguration {
             "/auth/login",
             "/auth/register",
             "/auth/refresh",
+            "/auth/verify",
             "/auth/password/reset",
             "/users/me/password"),
         rl.getTrustedProxies());

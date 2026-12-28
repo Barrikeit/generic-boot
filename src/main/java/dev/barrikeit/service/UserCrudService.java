@@ -146,14 +146,14 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     return saveBlocked(user, EmailType.BANNED_USER);
   }
 
-  /** Also ends the lockout after failed logins. */
+  /** Lifts a ban by an administrator, and the lock of too many failed logins. */
   @Transactional
   public UserDto unban(UUID id) {
     User user = lockUser(id);
     user.getSecurity().setBanned(false);
     user.getSecurity().setBanDate(null);
     user.getSecurity().setBanReason(null);
-    user.getSecurity().setLoginAttempts(0);
+    user.getSecurity().unlock();
     return saveSecurity(user, EmailType.UNBANNED_USER);
   }
 
@@ -187,7 +187,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
 
   /**
    * Replaces the previous code, if there was one. The result is for an administrator to give to the
-   * user: whoever has it can set the password.
+   * user: whoever has it can set the password, which also ends the lock of too many failed logins.
    */
   @Transactional
   public String createResetCode(UUID id) {
@@ -222,7 +222,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
               || !security.getResetCodeExpiresAt().isAfter(TimeUtil.offsetDateTimeNow())) {
             throw invalidCode();
           }
-          security.setLoginAttempts(0);
+          security.unlock();
           setPassword(user, newHash);
         });
   }
@@ -263,7 +263,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
 
   /**
    * Tokens already issued, and open sockets, work until their session is gone. For changes made by an
-   * administrator only: the lockout after failed logins must not log the real user out.
+   * administrator only: the lock of the failed logins must not log the real user out.
    */
   private UserDto saveBlocked(User user, EmailType emailType) {
     UserDto dto = saveSecurity(user, emailType);

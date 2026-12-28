@@ -110,9 +110,9 @@ public interface UserCrudApi {
   Response<UserDto> ban(
       @PathVariable("id") UUID id, @RequestBody(required = false) @Valid BanDto ban);
 
-  @Operation(summary = "Lift a ban, or the lockout after failed logins")
+  @Operation(summary = "Lift a ban, and the lock of too many failed logins")
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "Not banned"),
+      @ApiResponse(responseCode = "200", description = "Neither banned nor locked"),
       @ApiResponse(responseCode = "403", description = "Not an administrator"),
       @ApiResponse(responseCode = "404", description = "Unknown user")
   })

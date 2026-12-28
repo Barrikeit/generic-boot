@@ -1,5 +1,6 @@
 package dev.barrikeit.security.auth;
 
+import dev.barrikeit.config.ApplicationProperties;
 import dev.barrikeit.core.exception.BadRequestException;
 import dev.barrikeit.core.exception.NotFoundException;
 import dev.barrikeit.core.exception.UnauthorizedException;
@@ -15,9 +16,11 @@ import dev.barrikeit.core.util.TimeUtil;
 import dev.barrikeit.util.constants.ExceptionConstants;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -38,16 +41,24 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class BasicUserDetailsService extends dev.barrikeit.core.security.service.BasicUserDetailsService {
 
+  /** Base64, plain or for URLs, as long as the column. PostgreSQL fails with some other characters. */
+  private static final Pattern VERIFICATION_TOKEN = Pattern.compile("[A-Za-z0-9+/=_-]{1,20}");
+
   private final UserRepository repository;
   private final UserCrudService userCrudService;
   private final TransactionTemplate transaction;
+  private final ApplicationProperties.AccountProperties accountProperties;
 
   public BasicUserDetailsService(
-      UserRepository repository, UserCrudService userCrudService, TransactionTemplate transaction) {
+      UserRepository repository,
+      UserCrudService userCrudService,
+      TransactionTemplate transaction,
+      ApplicationProperties.AccountProperties accountProperties) {
     super(PasswordEncoderFactories.createDelegatingPasswordEncoder());
     this.repository = repository;
     this.userCrudService = userCrudService;
     this.transaction = transaction;
+    this.accountProperties = accountProperties;
   }
 
   // -------------------------------------------------------------------------
@@ -118,8 +129,13 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
               if (security.isBanned()) {
                 throw new UnauthorizedException("exception.auth.account-locked");
               }
-              security.setLoginDate(TimeUtil.offsetDateTimeNow());
-              security.setLoginAttempts(0);
+              // After a ban, whose answer is then the same with a lock or without
+              OffsetDateTime now = TimeUtil.offsetDateTimeNow();
+              if (security.isLockedAt(now)) {
+                throw badCredentials(); // or whoever is guessing would know that this is the password
+              }
+              security.setLoginDate(now);
+              security.unlock();
               T session = openSession.apply(toDetails(locked));
               return () -> session;
             });
@@ -162,16 +178,19 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
         registeredUserDto.getSecurity().getVerificationToken(), StandardCharsets.UTF_8);
   }
 
+  /** Any token that does not work gives the same error, which does not repeat it. */
   @Transactional
   public void verify(final String verificationToken) {
+    if (!VERIFICATION_TOKEN.matcher(verificationToken).matches()) {
+      throw invalidCode();
+    }
     UserSecurity security =
         repository
             .findIdByVerificationToken(verificationToken)
             .flatMap(repository::lockSecurity)
             // Used meanwhile, or cancelled by an administrator
             .filter(locked -> verificationToken.equals(locked.getVerificationToken()))
-            .orElseThrow(
-                () -> new NotFoundException(ExceptionConstants.ERROR_NOT_FOUND, verificationToken));
+            .orElseThrow(BasicUserDetailsService::invalidCode);
     if (security.isEnabled()) {
       throw new BadRequestException(ExceptionConstants.ERROR_USER_ALREADY_ENABLED);
     }
@@ -179,20 +198,28 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
     security.setEnabled(true);
   }
 
+  private static NotFoundException invalidCode() {
+    return new NotFoundException(ExceptionConstants.ERROR_USER_INVALID_CODE);
+  }
+
   /**
-   * Does nothing to an account that is already banned, to keep when and why it was. The lockout
-   * leaves the sessions open: anyone can cause it with wrong passwords.
+   * Counts a failed login, and locks the account if there are too many in a row. Does nothing while it
+   * is locked, or anyone could keep it locked for ever, nor if an administrator has banned it.
+   *
+   * <p>The lock leaves the sessions open and lets them be renewed, on purpose: otherwise, anyone who
+   * guesses passwords could log the real user out.
    */
-  private static void countFailedLogin(UserSecurity security) {
-    if (security.isBanned()) {
+  private void countFailedLogin(UserSecurity security) {
+    OffsetDateTime now = TimeUtil.offsetDateTimeNow();
+    if (security.isBanned() || security.isLockedAt(now)) {
       return;
     }
-    if (security.getLoginAttempts() < 10) {
-      security.setLoginAttempts(security.getLoginAttempts() + 1);
-    } else {
-      security.setBanned(true);
-      security.setBanDate(TimeUtil.offsetDateTimeNow());
-      security.cancelResetCode();
+    if (security.getLockedUntil() != null) {
+      security.unlock(); // that lock has ended
+    }
+    security.setLoginAttempts(security.getLoginAttempts() + 1);
+    if (security.getLoginAttempts() >= accountProperties.getMaxFailedLogins()) {
+      security.setLockedUntil(now.plus(accountProperties.getLockDuration()));
     }
   }
 
