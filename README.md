@@ -321,7 +321,8 @@ All success responses follow:
 
 In the envelope, what has no value is left out: `meta` is only in the searches, and `message`, which goes after
 `status`, only in the answers that have a text. Inside `content` it is sent as `null`: a user without a name has
-`"name":null`.
+`"name":null`. The exception is `lockedUntil`, in the `security` of a user. It is left out when the account is not
+locked, or when the one who asks is not an administrator.
 
 Dates are numbers: `timestamp` is in seconds, with decimals, and the `expireAt` and `expireRefreshAt` of a login are in
 milliseconds. The exception is the dates of a user's `security`, such as `loginDate`, which are texts like
@@ -350,7 +351,7 @@ first, and select the environment `local`. Its values are those of `dev`, with t
 
 Run `1. Environment SetUp` and then `2. Generic`, each from start to finish: the first one registers a new user, and the
 second one logs the administrator in and works with that user, whose password it resets and changes. Logging in stores
-the tokens for the other requests. The two together make seven requests with a rate limit, which allows five a minute:
+the tokens for the other requests. The two together make eight requests with a rate limit, which allows five a minute:
 the last three wait 13 seconds each. Wait a minute before running the collections again.
 
 They also run with [newman](https://github.com/postmanlabs/newman), from that folder:
