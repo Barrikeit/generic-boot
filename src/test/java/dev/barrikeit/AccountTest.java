@@ -2,10 +2,15 @@ package dev.barrikeit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.barrikeit.core.exception.BadRequestException;
+import dev.barrikeit.core.security.service.UserSessionService;
 import dev.barrikeit.core.security.util.JwtConstants;
 import dev.barrikeit.model.domain.Role;
 import dev.barrikeit.model.repository.RoleRepository;
@@ -30,6 +35,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -72,6 +78,7 @@ class AccountTest {
   @Autowired JdbcTemplate jdbc;
   @Autowired TransactionTemplate transaction; // the pool does not commit by itself
   @Autowired UserCrudService users;
+  @MockitoSpyBean UserSessionService sessions;
 
   @BeforeEach
   void createUsers() {
@@ -361,6 +368,30 @@ class AccountTest {
     assertThat(change("keit", "unban", null, admin()).statusCode()).isEqualTo(200);
     assertThat(tryLogin("keit", "wrong", "en").statusCode()).isEqualTo(401);
     login("keit"); // the counter started again
+  }
+
+  @Test
+  void aSessionThatCannotBeSavedUndoesTheLoginOrTheRefresh() throws Exception {
+    JsonNode login = login("keit");
+    tryLogin("keit", "wrong", "en");
+    doThrow(new IllegalStateException("test"))
+        .when(sessions)
+        .createSession(any(), any(), any(), any(), any(), eq("REFRESH"));
+
+    assertThat(tryLogin("keit", PASSWORD, "en").statusCode()).isEqualTo(500);
+    assertThat(refresh(login).statusCode()).isEqualTo(500);
+
+    assertThat(jdbc.queryForObject("select count(*) from generic.user_sessions", Integer.class))
+        .isEqualTo(2); // both tokens of the first login
+    assertThat(
+            jdbc.queryForObject(
+                "select login_attempts from generic.user_security where id_user = ?",
+                Integer.class, id("keit")))
+        .isEqualTo(1);
+    doCallRealMethod()
+        .when(sessions)
+        .createSession(any(), any(), any(), any(), any(), eq("REFRESH"));
+    assertThat(refresh(login).statusCode()).isEqualTo(200);
   }
 
   @Test

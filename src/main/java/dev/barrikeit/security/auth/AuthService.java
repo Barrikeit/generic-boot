@@ -1,7 +1,6 @@
 package dev.barrikeit.security.auth;
 
 import dev.barrikeit.core.security.config.SecurityProperties;
-import dev.barrikeit.core.security.data.entity.BasicUserDetails;
 import dev.barrikeit.core.security.rest.dto.JwtDto;
 import dev.barrikeit.core.security.rest.dto.LoginDto;
 import dev.barrikeit.core.security.rest.dto.RegisterDto;
@@ -30,7 +29,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AuthService extends dev.barrikeit.core.security.service.AuthService {
 
-  private final SecurityProperties securityProperties;
   private final BasicUserDetailsService basicUserDetailsService;
   private final UserSessionService sessionService;
   private final JwtUtil jwtUtil;
@@ -41,7 +39,6 @@ public class AuthService extends dev.barrikeit.core.security.service.AuthService
       UserSessionService sessionService,
       JwtUtil jwtUtil) {
     super(securityProperties, basicUserDetailsService, sessionService, jwtUtil);
-    this.securityProperties = securityProperties;
     this.basicUserDetailsService = basicUserDetailsService;
     this.sessionService = sessionService;
     this.jwtUtil = jwtUtil;
@@ -51,30 +48,6 @@ public class AuthService extends dev.barrikeit.core.security.service.AuthService
   public JwtDto login(LoginDto loginDto) {
     return basicUserDetailsService.authenticate(
         loginDto.getUsername(), loginDto.getPassword(), this::openSession);
-  }
-
-  /** Core's method for this is private, so it is reached with a login that is already checked. */
-  private JwtDto openSession(BasicUserDetails user) {
-    var authenticated =
-        new dev.barrikeit.core.security.service.BasicUserDetailsService(null) {
-          @Override
-          public BasicUserDetails authenticate(String username, String rawPassword) {
-            return user;
-          }
-
-          @Override
-          protected BasicUserDetails loadDetails(String username) {
-            return user;
-          }
-
-          @Override
-          protected BasicUserDetails loadDetailsByCode(UUID userId) {
-            return user;
-          }
-        };
-    return new dev.barrikeit.core.security.service.AuthService(
-            securityProperties, authenticated, sessionService, jwtUtil)
-        .login(new LoginDto());
   }
 
   /** One transaction: core loads the user, which locks the account, and then saves the session. */

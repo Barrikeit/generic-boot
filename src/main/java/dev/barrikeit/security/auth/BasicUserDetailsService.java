@@ -84,6 +84,9 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
     try {
       user = findByUsername(username);
     } catch (NotFoundException e) {
+      if (!UserCrudService.isPasswordTooLong(rawPassword)) {
+        checkUnknownUser(rawPassword); // as slow as a wrong password
+      }
       throw badCredentials();
     }
     // Slow, so before locking the account. BCrypt would ignore what comes after byte 72 and accept it

@@ -115,12 +115,14 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
   first (`UserRepository.findLocked`), so a login, a refresh or a verification cannot undo a ban or leave a session open
   after it. New code that changes any of that must start there too.
 - **Reading users** — only `ADM` lists, searches and reads other users. Everyone else gets their own account, and the
-  same 403 for any other, whether it exists or not.
+  same 403 for any other, whether it exists or not. A login with an unknown username gets the same answer as a wrong
+  password and takes about as long.
 - **Passwords** — changing or resetting a password ends all the sessions of the user. An administrator can get a code for
   a user who has forgotten it, valid once and for `accounts.reset-code-validity` (24 hours by default). The database keeps
   only its SHA-256. A new code, a password change, a ban, a lockout or disabling the account cancels it, and it never
   enables or unbans an account.
-- **Rate limit** — login, registration, refresh, password change and password reset share one allowance for each address.
+- **Rate limit** — login, registration, refresh, password change and password reset share one allowance for each address, or
+  for each /64 network with IPv6. It is on unless `security.rate-limit.enabled` is `false`.
 - **CSRF** — disabled for this API (Bearer tokens in `Authorization` headers are not CSRF-prone).
 - **CORS** — configured per profile via `security.cors.allowed.origins`.
 - **CORS rules and security headers** — `SecurityConfiguration` takes them from core's `CorsSupport` and `SecurityHeaders`.
