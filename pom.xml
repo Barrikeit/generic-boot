@@ -20,7 +20,7 @@
         <banner.version>${app.version}</banner.version>
         <banner.build>${app.build}</banner.build>
 
-        <core.version>3.0.0</core.version>
+        <core.version>3.1.0</core.version>
         <spring-boot.version>4.2.1</spring-boot.version>
         <spring-doc.version>3.3.1</spring-doc.version>
         <jwt.version>0.13.0</jwt.version>
@@ -85,6 +85,19 @@
             <groupId>dev.barrikeit</groupId>
             <artifactId>validation</artifactId>
             <version>${core.version}</version>
+        </dependency>
+
+        <!-- Only for java -jar and the IDE: a separate Tomcat has its own. The second one also comes with
+             spring-boot-starter-validation, as an ordinary library -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-tomcat-runtime</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.tomcat.embed</groupId>
+            <artifactId>tomcat-embed-el</artifactId>
+            <scope>provided</scope>
         </dependency>
 
         <dependency>
@@ -326,6 +339,22 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <version>${spring-boot.version}</version>
+                <executions>
+                    <!-- Makes the WAR start with java -jar, with its own Tomcat in WEB-INF/lib-provided -->
+                    <execution>
+                        <id>repackage</id>
+                        <goals><goal>repackage</goal></goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <outputDirectory>${project.basedir}/dist</outputDirectory>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -370,7 +399,6 @@
                 <configuration>
                     <warSourceIncludes>WEB-INF/**,META-INF/**</warSourceIncludes>
                     <failOnMissingWebXml>false</failOnMissingWebXml>
-                    <outputDirectory>dist</outputDirectory>
                 </configuration>
             </plugin>
             <plugin>
@@ -412,19 +440,4 @@
             </plugin>
         </plugins>
     </build>
-
-    <profiles>
-        <profile>
-            <id>dev</id>
-            <activation><activeByDefault>true</activeByDefault></activation>
-            <properties><spring.profiles.active>dev</spring.profiles.active></properties>
-        </profile>
-        <profile>
-            <id>prod</id>
-            <activation>
-                <property><name>env</name><value>prod</value></property>
-            </activation>
-            <properties><spring.profiles.active>prod</spring.profiles.active></properties>
-        </profile>
-    </profiles>
 </project>

@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 import dev.barrikeit.util.constants.ExceptionConstants;
 import dev.barrikeit.util.exceptions.GenericException;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
+import jakarta.servlet.RequestDispatcher;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -21,11 +24,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -78,6 +85,7 @@ class WebTest {
 
   @LocalServerPort int port;
   @Autowired JdbcTemplate jdbc;
+  @Autowired @Qualifier("springSecurityFilterChain") Filter security;
   @Autowired TransactionTemplate transaction; // the pool does not commit by itself
 
   private final Locale serverLanguage = Locale.getDefault();
@@ -408,6 +416,26 @@ class WebTest {
         assertThat(send(method, path, null).statusCode()).as(method + " " + path).isEqualTo(401);
       }
     }
+  }
+
+  /** In a separate Tomcat, Spring Boot forwards to it: with a 401, a failure looked like an ended session. */
+  @Test
+  void onlyTheForwardOfAnErrorOpensTheErrorPage() throws Exception {
+    assertThat(forward("/error", 500)).isEqualTo(200); // it got through
+    assertThat(forward("/error", null)).isEqualTo(401);
+    assertThat(forward(API + "/users/me", null)).isEqualTo(401);
+    assertThat(send("GET", "/error", null).statusCode()).isEqualTo(401);
+  }
+
+  /** Without a token. */
+  private int forward(String path, Integer error) throws Exception {
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+    request.addHeader("app-called-service", "generic");
+    request.setDispatcherType(DispatcherType.FORWARD);
+    request.setAttribute(RequestDispatcher.ERROR_STATUS_CODE, error);
+    MockHttpServletResponse response = new MockHttpServletResponse();
+    security.doFilter(request, response, new MockFilterChain());
+    return response.getStatus();
   }
 
   @Test

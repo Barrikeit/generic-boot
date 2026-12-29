@@ -44,6 +44,10 @@ Or as VM options:
 
 When no profile is set, `spring.profiles.default=dev` activates `application-dev.yaml` automatically.
 
+If the main class doesn't start from the IDE and says that `jakarta/servlet/Filter.class` doesn't exist, the Tomcat of
+the `pom.xml` is missing: its scope is `provided`, so that a separate Tomcat can use its own. In IntelliJ, turn on **Add
+dependencies with "provided" scope to classpath** in the run configuration.
+
 Outside `dev`, `JWT_SECRET` is required, with at least 32 characters: without it the application does not start. So
 always set the profile when deploying, or it runs as `dev`, whose secret is public.
 
@@ -233,15 +237,95 @@ The JSON is in `/api/v1/public/api-docs`. To call an endpoint, open it and click
 ## Build (packaged WAR)
 
 ```bash
-mvn clean package -Pdev
+mvn clean package
 # Output: dist/generic.war
 ```
 
-A separate Tomcat has to be Tomcat 11. The WAR uses that server's Tomcat and not the one in the `pom.xml`: update the
-server too.
+The same file starts with `java -jar` and runs in a separate Tomcat. The profile is chosen when starting it, not in the
+build.
 
 In each build, the custom `build-metadata-maven-plugin` writes the name, the version, the build number and its time in
 `src/main/resources/build.properties`, which `application.yaml` imports.
+
+---
+
+## Deployment
+
+### Database
+
+PostgreSQL 17, with a schema `generic` and the extension `unaccent`. The application creates its tables:
+
+```sql
+-- in psql, as an administrator of the server
+CREATE ROLE <user> WITH LOGIN PASSWORD '<password>';
+ALTER ROLE <user> SET search_path TO generic;
+CREATE DATABASE <database>;
+\c <database>
+CREATE SCHEMA generic AUTHORIZATION <user>;
+CREATE EXTENSION unaccent SCHEMA generic;
+```
+
+### Settings
+
+As environment variables:
+
+| Variable | Value |
+|----------|-------|
+| `SPRING_PROFILES_ACTIVE` | `prod`. Without it the application runs as `dev`, whose secret is public |
+| `JWT_SECRET` | At least 32 random characters, or the application doesn't start |
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://<server>:5432/<database>` |
+| `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | Those of the database |
+| `SECURITY_CORS_ALLOWED_ORIGINS` | The addresses of the frontend, separated by commas. The default ones are of `localhost` |
+| `TRUSTED_PROXIES` | Only behind a reverse proxy: its address, or several or CIDR ranges separated by commas. The proxy must send `X-Forwarded-For`. Without this, all the users share one rate limit |
+
+Then change the password of the administrator that `V1_3` creates: it is public. See "Default administrator".
+
+### With `java -jar`
+
+It needs Java 21. With the variables set:
+
+```bash
+java -jar generic.war --server.port=9891
+curl http://localhost:9891/actuator/health
+```
+
+9891 is the port by default. In `prod` there is no context path: the login is `/api/v1/auth/login`. For another one, add
+`--server.servlet.context-path=/generic`. Any setting can be given like this, but don't do it with passwords, which
+other users of the machine could see.
+
+### In a separate Tomcat
+
+It has to be Tomcat 11, with Java 21. The WAR uses that server's Tomcat and not the one in the `pom.xml`: update the
+server too.
+
+1. Put the variables in `bin/setenv.sh` of Tomcat, with `export NAME='value'`, or in `bin\setenv.bat`, with
+   `set "NAME=value"`. All the applications of that Tomcat get them. To give one its own value, write it in
+   `conf/Catalina/localhost/<name of the WAR>.xml`, with the name of the setting:
+
+   ```xml
+   <Context>
+     <Parameter name="spring.datasource.url" value="jdbc:postgresql://..." override="false"/>
+   </Context>
+   ```
+
+2. Copy `generic.war` to `webapps`. **The name of the file is the context path**: the login is
+   `/generic/api/v1/auth/login`. With the name `ROOT.war` there is none.
+   Tomcat ignores `SERVER_PORT` and `server.servlet.context-path`: the port is in its `conf/server.xml`.
+
+### Log file
+
+`logs/generic-boot-0.log`, inside the folder that the application, or Tomcat, was started from. That user must be able to
+write there. In a service, set its working directory. See "Logging".
+
+If two copies start from the same folder, the second one writes in `generic-boot-0.log.1`: give each a different folder, or
+`logging.file.name` in `logger.yaml`.
+
+### Going back to an older version
+
+The version before `V1_6` doesn't start on a database that has it: "Detected applied migration not resolved locally:
+1.6". Set `SPRING_FLYWAY_IGNORE_MIGRATION_PATTERNS` to `*:missing,*:future` and it does, but the 30-minute locks of the
+failed logins have no effect. Remove it when you update again. Make a copy of the database before each update.
+That version doesn't start with `java -jar`, only in a separate Tomcat.
 
 ---
 
@@ -257,8 +341,10 @@ In each build, the custom `build-metadata-maven-plugin` writes the name, the ver
 - **Server status**: every 15 minutes the log says that the application is up and, every hour, the state of the
   database, the memory and the disk. It is core's `ServerStatusConfiguration`, imported in `ScheduledTasksConfiguration`
 - **Correlation IDs**: every answer has an `X-Correlation-ID` header, with the value of the request's or a new one. It is
-  also the `requestId` of the response envelope and the `correlationId` of the errors. The log has it only in the DEBUG
-  line `Assigned correlationId=...` that starts each request, and not in the others
+  also the `requestId` of the response envelope and the `correlationId` of the errors, and it is in every line that the
+  log has of that request: search for it to see what happened. The one of the request must be letters, digits, `-` and
+  `_`, 64 at most, or it gets a new one. An error that no controller sees, such as the 500 of a database that fails or
+  the 400 of a refused address (`//x`), has it only in the header, not in the body
 
 ### Logging
 
@@ -266,8 +352,9 @@ Everything goes through `java.util.logging`: SLF4J with `slf4j-jdk14`, and Log4j
 Logback nor Log4j2 writes the log, so their configuration files do nothing, and each starter in the `pom.xml` excludes
 `spring-boot-starter-logging`.
 
-`LoggerConfig`, in core's `logger` module, sets it up from `src/main/resources/logger.yaml`. `Main` calls it before
-starting Spring, so this applies when the application starts from its main class. It also means that:
+`LoggerConfig`, in core's `logger` module, sets it up from `src/main/resources/logger.yaml`. `Main` extends core's
+`LoggedApplication`, which calls it before starting Spring, both with `java -jar` and in a separate Tomcat. There, the
+application has its own file and levels, and Tomcat's logs stay as they were. It also means that:
 
 - The file is the same for all the profiles, and it doesn't take environment variables or `${...}`.
 - Spring Boot's own `logging.*` settings, in `application.yaml` or anywhere else, change nothing.
@@ -285,13 +372,16 @@ logging:
 
 The levels are `OFF`, `ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE` and `ALL`. Any other text is `INFO`.
 
-The files are in `logs/`, inside the folder that the application is started from. `generic-boot-0.log` is the current one.
+The files are in `logs/`, inside the folder that the application, or its Tomcat, is started from. `generic-boot-0.log` is the current one.
 When it reaches 200 MB it becomes `generic-boot-1.log`, and so on, up to 30 files. They change by size, not by date. The
-console has the same lines, with colors:
+console has the same lines, with colors. Those of a request have its correlation id after the thread:
 
 ```
 2026-12-28 10:11:12.345 INFO  --- [main] dev.barrikeit.Main                       - message
+2026-12-28 10:11:13.456 DEBUG --- [http-nio-9891-exec-1] [client-42] dev.barrikeit.rest.UserCrudController    - message
 ```
+
+Don't put `@Slf4j` on `Main`: the last lines before the application stops would be lost.
 
 The folder, the name, the size, the number of files, the date format and the width of the logger's name are in
 `logger.yaml` too. Core's README has all the settings and their defaults.
@@ -340,7 +430,8 @@ Errors follow RFC 9457 `ProblemDetail`:
 }
 ```
 
-In this error, `title` is the text, in the language of the request, and there is no `detail`.
+`instance` starts with the context path, here the one of `dev` with `APP_NAME=generic-boot`. In this error, `title` is
+the text, in the language of the request, and there is no `detail`.
 
 ---
 
