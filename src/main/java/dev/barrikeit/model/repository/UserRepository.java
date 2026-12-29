@@ -5,9 +5,12 @@ import dev.barrikeit.model.domain.UserSecurity;
 import jakarta.persistence.LockModeType;
 import dev.barrikeit.core.springframework.data.repository.FilterBaseRepository;
 import dev.barrikeit.core.springframework.data.repository.GenericRepository;
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -37,6 +40,19 @@ public interface UserRepository extends GenericRepository<User, UUID>, FilterBas
 
   @Query("select s.id from UserSecurity s where s.resetCode = :resetCode")
   Optional<UUID> findIdByResetCode(@Param("resetCode") String resetCode);
+
+  @Query("select u.id from User u where lower(u.email) = lower(:email)")
+  Optional<UUID> findIdByEmail(@Param("email") String email);
+
+  /**
+   * Accounts with a verification code, registered until then, by id. Only the ones to look at: whether
+   * one can be deleted is decided with it locked, by {@link UserSecurity#isUnverifiedAt}.
+   */
+  @Query(
+      "select s.id from UserSecurity s where s.verificationToken is not null"
+          + " and s.registrationDate <= :until and s.id > :after order by s.id")
+  List<UUID> findIdsWaitingSince(
+      @Param("until") OffsetDateTime until, @Param("after") UUID after, Limit limit);
 
   /**
    * Makes any other transaction that calls it for the same user wait until this one ends. It has to

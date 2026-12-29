@@ -121,6 +121,9 @@ Activate via `SPRING_PROFILES_ACTIVE=prod` or `-Dspring.profiles.active=prod`.
   be refreshed, or anyone could log a user out by guessing passwords. It is not a ban: it never lifts one, and only
   administrators see it, as `lockedUntil` in the `security` of a user, which is there only while the account is locked.
   Up to `V1_5` the lockout was a ban without an end. The accounts it banned stay banned until an administrator lifts it.
+- **Unverified accounts** — an account that nobody has verified doesn't keep its email for ever. Once its token has
+  expired, a new registration with that email replaces it. And 7 days after its registration
+  (`accounts.unverified-retention`) it is deleted, with its roles. See "Unverified accounts".
 - **Simultaneous changes** — whoever changes the security data of an account, its password or its sessions locks its row
   first (`UserRepository.findLocked`), so a login, a refresh or a verification cannot undo a ban or leave a session open
   after it. New code that changes any of that must start there too.
@@ -154,7 +157,7 @@ with `PUT /users/me/password` as soon as the application has started for the fir
 
 ```
 POST /auth/register     → verification token, URL-encoded; the account is disabled and has the role USR
-PUT  /auth/verify?t=... → enables the account; a token works once, and any other text is a 404
+PUT  /auth/verify?t=... → enables the account; a token works once, for 24 hours, and any other text is a 404
 POST /auth/login        → { token, refreshToken, expireAt, expireRefreshAt }
 POST /auth/refresh      → new token pair (pass refresh token in refresh-token header)
 POST /auth/logout       → revokes session
@@ -170,8 +173,49 @@ PUT  /auth/password/reset          → the user sets a new password with that co
 `register` returns the verification token because this template sends no email. That proves nothing about the address: a
 real project must send the token by email (`EmailUtil`, called from `UserCrudService.save`) and stop returning it.
 
+The token lasts `accounts.verification-code-validity`. There is no request for another one: register again with the same
+email, or an administrator can enable the account.
+
 The bodies of the last requests are `{"currentPassword": "...", "newPassword": "..."}` and
 `{"code": "...", "newPassword": "..."}`. Case, spaces and hyphens in the code are ignored.
+
+### Unverified accounts
+
+**The application deletes accounts by itself, and only a backup of the database brings them back.** They are the ones that
+nobody has ever verified and no administrator has enabled, disabled or banned:
+
+- Every hour, those registered more than 7 days ago. The first time is 5 minutes after the application starts.
+- When somebody registers with the email of one whose token has expired. If the new registration fails, the old account
+  stays. Its username is free for the new one, but that of any other unverified account is taken until it is deleted.
+
+**The accounts from before `V1_7` are included.** So the first deletion comes 5 minutes after updating: make a copy of the
+database before. This query, in the version before too, says how many there are:
+
+```sql
+SELECT count(*) FROM generic.user_security
+WHERE NOT enabled AND NOT banned AND verification_token IS NOT NULL AND login_date IS NULL
+  AND registration_date <= now() - interval '7 days';
+```
+
+Versions from before 2026-12-27 had a rare failure: a wrong password at the very moment of verifying could leave the
+account as if it had not been verified. Those are deleted too.
+
+An account that was verified, enabled, disabled or banned stays, whatever happens to it later. So does one that has logged
+in, or that has no registration date. One that the lockout from before `V1_6` banned stays until its ban is lifted: if it
+was never verified, enable it before, or it is deleted.
+
+| Setting in `application.yaml` | Default | |
+|---|---|---|
+| `accounts.unverified-retention` | `7d` | From the registration to the deletion. No token works after it. It can't be shorter than `accounts.verification-code-validity`, or the application doesn't start |
+| `accounts.delete-unverified` | `true` | `false` switches off the deletion every hour. An account whose token has expired is still replaced by a new registration |
+| `accounts.verification-code-validity` | `24h` | How long a token works. The ones from before `V1_7` count from the registration too |
+
+As environment variables they are `ACCOUNTS_UNVERIFIEDRETENTION`, `ACCOUNTS_DELETEUNVERIFIED` and
+`ACCOUNTS_VERIFICATIONCODEVALIDITY`. A number without a unit is milliseconds.
+
+When it starts, the application writes in the log whether it deletes accounts and, in every run, how many. What it writes
+in a run has the same id, where the lines of a request have their correlation id. The address (`directions`) of a deleted
+user stays. In a project whose own tables refer to `users`, an account in use there is not deleted: the log names its id.
 
 ---
 
@@ -280,6 +324,10 @@ As environment variables:
 
 Then change the password of the administrator that `V1_3` creates: it is public. See "Default administrator".
 
+**Before updating a database that already has users, to `V1_7` or later, make a copy of it**: 5 minutes after starting, the
+application deletes the accounts that nobody verified in 7 days. To prevent it, start with
+`ACCOUNTS_DELETEUNVERIFIED=false`. See "Unverified accounts".
+
 ### With `java -jar`
 
 It needs Java 21. With the variables set:
@@ -322,10 +370,14 @@ If two copies start from the same folder, the second one writes in `generic-boot
 
 ### Going back to an older version
 
-The version before `V1_6` doesn't start on a database that has it: "Detected applied migration not resolved locally:
-1.6". Set `SPRING_FLYWAY_IGNORE_MIGRATION_PATTERNS` to `*:missing,*:future` and it does, but the 30-minute locks of the
-failed logins have no effect. Remove it when you update again. Make a copy of the database before each update.
-That version doesn't start with `java -jar`, only in a separate Tomcat.
+A version doesn't start on a database with later migrations: "Detected applied migration not resolved locally: 1.7". Set
+`SPRING_FLYWAY_IGNORE_MIGRATION_PATTERNS` to `*:missing,*:future` and it does. Remove it when you update again. Make a copy
+of the database before each update.
+
+- The version before `V1_7` neither deletes nor replaces unverified accounts, and its verification tokens don't expire. The
+  accounts already deleted don't come back.
+- In the version before `V1_6`, the 30-minute locks of the failed logins have no effect either. It doesn't start with
+  `java -jar`, only in a separate Tomcat.
 
 ---
 
@@ -340,6 +392,7 @@ That version doesn't start with `java -jar`, only in a separate Tomcat.
   project uses others
 - **Server status**: every 15 minutes the log says that the application is up and, every hour, the state of the
   database, the memory and the disk. It is core's `ServerStatusConfiguration`, imported in `ScheduledTasksConfiguration`
+- **Unverified accounts**: every hour the log says how many were deleted. `UnverifiedAccountsTask` does it in its own thread
 - **Correlation IDs**: every answer has an `X-Correlation-ID` header, with the value of the request's or a new one. It is
   also the `requestId` of the response envelope and the `correlationId` of the errors, and it is in every line that the
   log has of that request: search for it to see what happened. The one of the request must be letters, digits, `-` and

@@ -21,7 +21,9 @@ import org.springframework.web.bind.annotation.*;
 @Tag(name = "Authentication", description = "Endpoints for user authentication and session management")
 @RequestMapping("/auth")
 public interface AuthApi {
-  @Operation(summary = "Register a new user")
+  @Operation(summary = "Register a new user",
+      description = "Answers with a token, which works once, within 24 hours by default. After that, registering again"
+          + " with the same email replaces the account that nobody verified.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "Registered successfully",
           content = @Content(schema = @Schema(implementation = String.class)))
@@ -32,7 +34,7 @@ public interface AuthApi {
   @Operation(summary = "Verify email using token")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "Verified successfully"),
-      @ApiResponse(responseCode = "404", description = "The token is not valid or has already been used"),
+      @ApiResponse(responseCode = "404", description = "The token is not valid, has expired or has already been used"),
       @ApiResponse(responseCode = "429", description = "Too many requests from the same address")
   })
   @PutMapping("/verify")

@@ -22,6 +22,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.factory.PasswordEncoderFactories;
@@ -173,7 +174,13 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
 
   /** Creates a disabled user and returns their verification token, URL-encoded. */
   public String register(final UserDto dto) {
-    UserDto registeredUserDto = userCrudService.save(dto);
+    UserDto registeredUserDto;
+    try {
+      registeredUserDto = userCrudService.save(dto);
+    } catch (DataIntegrityViolationException e) {
+      userCrudService.rejectTaken(dto); // by another sign-up at the same time: the usual error
+      throw e;
+    }
     return URLEncoder.encode(
         registeredUserDto.getSecurity().getVerificationToken(), StandardCharsets.UTF_8);
   }
@@ -190,12 +197,20 @@ public class BasicUserDetailsService extends dev.barrikeit.core.security.service
             .flatMap(repository::lockSecurity)
             // Used meanwhile, or cancelled by an administrator
             .filter(locked -> verificationToken.equals(locked.getVerificationToken()))
+            .filter(locked -> !isCodeExpired(locked))
             .orElseThrow(BasicUserDetailsService::invalidCode);
     if (security.isEnabled()) {
       throw new BadRequestException(ExceptionConstants.ERROR_USER_ALREADY_ENABLED);
     }
-    security.setVerificationToken(null);
+    security.cancelVerificationCode();
     security.setEnabled(true);
+  }
+
+  private boolean isCodeExpired(UserSecurity security) {
+    return security.isCodeExpiredAt(
+        TimeUtil.offsetDateTimeNow(),
+        accountProperties.getVerificationCodeValidity(),
+        accountProperties.getUnverifiedRetention());
   }
 
   private static NotFoundException invalidCode() {

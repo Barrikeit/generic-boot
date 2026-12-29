@@ -20,6 +20,7 @@ import dev.barrikeit.core.exception.BadRequestException;
 import dev.barrikeit.core.exception.NotFoundException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -44,6 +45,8 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   private final PasswordEncoder passwordEncoder =
       PasswordEncoderFactories.createDelegatingPasswordEncoder();
   private final TransactionTemplate transaction;
+  private final UnverifiedAccountService unverifiedAccounts;
+  private final Duration verificationCodeValidity;
   private final Duration resetCodeValidity;
 
   public UserCrudService(
@@ -52,6 +55,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
       RoleRepository roleRepository,
       UserSessionService userSessionService,
       TransactionTemplate transaction,
+      UnverifiedAccountService unverifiedAccounts,
       ApplicationProperties.AccountProperties accountProperties) {
     super(repository, mapper);
     this.repository = repository;
@@ -59,6 +63,8 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     this.roleRepository = roleRepository;
     this.userSessionService = userSessionService;
     this.transaction = transaction;
+    this.unverifiedAccounts = unverifiedAccounts;
+    this.verificationCodeValidity = accountProperties.getVerificationCodeValidity();
     this.resetCodeValidity = accountProperties.getResetCodeValidity();
   }
 
@@ -81,10 +87,14 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
         .orElseThrow(() -> new NotFoundException(ExceptionConstants.ERROR_NOT_FOUND, username));
   }
 
-  /** Creates a disabled user. The result carries the verification token, to be sent by email. */
+  /**
+   * Creates a disabled user. The result carries the verification token, to be sent by email. An
+   * account with the same email that nobody verified in time is deleted, and stays if this fails.
+   */
   @Override
   @Transactional
   public UserDto save(UserDto dto) {
+    Optional<UUID> replaced = unverifiedAccounts.deleteIfCodeExpired(dto.getEmail());
     User user = validateUserToCreateUpdate(dto, true);
     rejectTooLong(dto.getPassword());
     generateUserForCreateUpdate(dto, user);
@@ -94,13 +104,25 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     user.setUsername(dto.getUsername());
     user.setPassword(passwordEncoder.encode(dto.getPassword()));
     mapper.updateEntity(dto, user);
-    user.getSecurity().setRegistrationDate(TimeUtil.offsetDateTimeNow());
+    OffsetDateTime now = TimeUtil.offsetDateTimeNow();
+    user.getSecurity().setRegistrationDate(now);
     user.getSecurity().setVerificationToken(RandomUtil.randomBase64(14));
+    user.getSecurity().setVerificationExpiresAt(now.plus(verificationCodeValidity));
 
     user = repository.saveAndFlush(user); // invalid data fails here, as a 400, not in the commit
     UserDto registeredUserDto = mapper.toDto(user);
+    replaced.ifPresent(
+        old ->
+            log.info(
+                "User {} replaces the unverified account {}", registeredUserDto.getId(), old));
     EmailUtil.sendEmail(registeredUserDto, EmailType.REGISTER_USER);
     return registeredUserDto;
+  }
+
+  /** Whether another account has the username or the email is an error, as in {@link #save}. */
+  @Transactional(readOnly = true)
+  public void rejectTaken(UserDto dto) {
+    validateUserToCreateUpdate(dto, true);
   }
 
   /** Doesn't change the security data: see {@link #disable}, {@link #enable} and {@link #ban}. */
@@ -122,7 +144,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     rejectOwnAccount(id);
     User user = lockUser(id);
     user.getSecurity().setEnabled(false);
-    user.getSecurity().setVerificationToken(null); // or the user could enable the account again
+    user.getSecurity().cancelVerificationCode(); // or the user could enable the account again
     user.getSecurity().cancelResetCode();
     return saveBlocked(user, EmailType.DISABLED_USER);
   }
@@ -131,7 +153,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
   public UserDto enable(UUID id) {
     User user = lockUser(id);
     user.getSecurity().setEnabled(true);
-    user.getSecurity().setVerificationToken(null);
+    user.getSecurity().cancelVerificationCode();
     return saveSecurity(user, EmailType.ENABLED_USER);
   }
 
@@ -142,7 +164,7 @@ public class UserCrudService extends GenericCrudService<User, UUID, UserDto> {
     user.getSecurity().setBanned(true);
     user.getSecurity().setBanDate(TimeUtil.offsetDateTimeNow());
     user.getSecurity().setBanReason(reason);
-    user.getSecurity().setVerificationToken(null);
+    user.getSecurity().cancelVerificationCode();
     user.getSecurity().cancelResetCode();
     return saveBlocked(user, EmailType.BANNED_USER);
   }

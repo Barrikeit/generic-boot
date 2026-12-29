@@ -9,6 +9,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import lombok.AllArgsConstructor;
@@ -41,6 +42,12 @@ public class UserSecurity extends GenericMappedEntity<UUID, User> {
 
   @Column(name = EntityConstants.VERIFICATION_TOKEN, length = 20)
   private String verificationToken;
+
+  /** Empty in the accounts from before {@code V1_7}: see {@link #isCodeExpiredAt}. */
+  @Column(
+      name = EntityConstants.VERIFICATION_EXPIRES_AT,
+      columnDefinition = EntityConstants.DATE_COLUMN_DEFINITION)
+  private OffsetDateTime verificationExpiresAt;
 
   @NotNull
   @Column(name = EntityConstants.ENABLED, nullable = false)
@@ -81,6 +88,38 @@ public class UserSecurity extends GenericMappedEntity<UUID, User> {
       name = EntityConstants.RESET_CODE_EXPIRES_AT,
       columnDefinition = EntityConstants.DATE_COLUMN_DEFINITION)
   private OffsetDateTime resetCodeExpiresAt;
+
+  public void cancelVerificationCode() {
+    verificationToken = null;
+    verificationExpiresAt = null;
+  }
+
+  /**
+   * Whether nobody has verified it, and no administrator has enabled, disabled or banned it: all of
+   * that cancels the code. Only such an account can be deleted, which cannot be undone, so whatever is
+   * missing or unclear means no. It has to be asked with the account locked.
+   */
+  public boolean isUnverifiedAt(OffsetDateTime now) {
+    return !enabled
+        && verificationToken != null
+        && !banned
+        && loginDate == null
+        && registrationDate != null
+        && !registrationDate.isAfter(now);
+  }
+
+  /**
+   * Whether the verification code has stopped working. Without an expiry date, it counts from the
+   * registration. It never works once the account is old enough to be deleted.
+   */
+  public boolean isCodeExpiredAt(OffsetDateTime now, Duration validity, Duration retention) {
+    if (registrationDate == null) { // nothing to count from
+      return verificationExpiresAt != null && !verificationExpiresAt.isAfter(now);
+    }
+    OffsetDateTime expiresAt =
+        verificationExpiresAt == null ? registrationDate.plus(validity) : verificationExpiresAt;
+    return !expiresAt.isAfter(now) || !registrationDate.plus(retention).isAfter(now);
+  }
 
   /** Whether failed logins keep it locked. It says nothing about a ban. */
   public boolean isLockedAt(OffsetDateTime now) {
